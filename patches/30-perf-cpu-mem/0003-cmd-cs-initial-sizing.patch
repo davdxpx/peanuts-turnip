@@ -1,0 +1,28 @@
+Subject: tu: size primary cmd/draw CS to 64 KiB and sub_cs to 32 KiB
+SPDX-License-Identifier: GPL-3.0-only
+
+Increase initial command stream allocations for primary cmd->cs and
+draw_cs from 16 KiB (4096 dwords) to 64 KiB (16384 dwords), and sub_cs
+from 8 KiB (2048 dwords) to 32 KiB (8192 dwords) to reduce mid-frame BO
+allocations and chained IB overhead.
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index febf0fa..2f1a8a3 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4454,11 +4454,11 @@ tu_create_cmd_buffer(struct vk_command_pool *pool,
+       }
+    }
+ 
+-   tu_cs_init_ib1(&cmd_buffer->cs, device, TU_CS_MODE_GROW, 4096, "cmd cs");
+-   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 4096, "draw cs");
++   tu_cs_init_ib1(&cmd_buffer->cs, device, TU_CS_MODE_GROW, 16384, "cmd cs");
++   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 16384, "draw cs");
+    tu_cs_init(&cmd_buffer->tile_store_cs, device, TU_CS_MODE_GROW, 2048, "tile store cs");
+    tu_cs_init(&cmd_buffer->draw_epilogue_cs, device, TU_CS_MODE_GROW, 4096, "draw epilogue cs");
+-   tu_cs_init(&cmd_buffer->sub_cs, device, TU_CS_MODE_SUB_STREAM, 2048, "draw sub cs");
++   tu_cs_init(&cmd_buffer->sub_cs, device, TU_CS_MODE_SUB_STREAM, 8192, "draw sub cs");
+    tu_cs_init(&cmd_buffer->pre_chain.draw_cs, device, TU_CS_MODE_GROW, 4096, "prechain draw cs");
+    tu_cs_init(&cmd_buffer->pre_chain.draw_epilogue_cs, device, TU_CS_MODE_GROW, 4096, "prechain draw epiligoue cs");
+ 

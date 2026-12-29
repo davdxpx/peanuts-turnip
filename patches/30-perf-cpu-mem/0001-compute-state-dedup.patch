@@ -1,0 +1,64 @@
+Subject: tu: skip re-emitting identical bound compute program state
+SPDX-License-Identifier: GPL-3.0-only
+
+Cache the last emitted compute shader state IB iova and size on the
+command buffer state and skip redundant tu_cs_emit_state_ib calls when
+the same compute program is bound repeatedly. Invalidate the cache when
+executing non-render-pass secondary command buffers.
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index febf0fa..9993302 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4571,6 +4571,8 @@ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
+    tu_cs_reset(&cmd_buffer->pre_chain.draw_cs);
+    tu_cs_reset(&cmd_buffer->pre_chain.draw_epilogue_cs);
+ 
++   cmd_buffer->state.last_compute_state_iova = 0;
++   cmd_buffer->state.last_compute_state_size = 0;
+    cmd_buffer->autotune_ctx.reset(*cmd_buffer->device->autotune);
+ 
+    for (unsigned i = 0; i < MAX_BIND_POINTS; i++) {
+@@ -5814,10 +5816,15 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(tu_pipeline, pipeline, _pipeline);
+ 
+    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) {
+-      cmd->state.shaders[MESA_SHADER_COMPUTE] =
+-         pipeline->shaders[MESA_SHADER_COMPUTE];
+-      tu_cs_emit_state_ib(&cmd->cs,
+-                          pipeline->shaders[MESA_SHADER_COMPUTE]->state);
++      struct tu_shader *cs_shader = pipeline->shaders[MESA_SHADER_COMPUTE];
++      const struct tu_draw_state *state = &cs_shader->state;
++      cmd->state.shaders[MESA_SHADER_COMPUTE] = cs_shader;
++      if (state->iova != cmd->state.last_compute_state_iova ||
++          state->size != cmd->state.last_compute_state_size) {
++         tu_cs_emit_state_ib(&cmd->cs, *state);
++         cmd->state.last_compute_state_iova = state->iova;
++         cmd->state.last_compute_state_size = state->size;
++      }
+       cmd->state.compute_load_state = pipeline->load_state;
+       return;
+    }
+@@ -6743,6 +6750,8 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+                                        &secondary->fdm_bin_patchpoints);
+       } else {
+          struct tu_cs *cs = &cmd->cs;
++         cmd->state.last_compute_state_iova = 0;
++         cmd->state.last_compute_state_size = 0;
+ 
+          /* If the secondary can be used multiple times, we have to set its
+           * patchpoints on the GPU. Set them here, and create a new
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 521ef52..4fa98dd 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -545,6 +545,8 @@ struct tu_cmd_state
+    struct tu_draw_state desc_sets;
+    struct tu_draw_state load_state;
+    struct tu_draw_state compute_load_state;
++   uint64_t last_compute_state_iova;
++   uint16_t last_compute_state_size;
+    struct tu_draw_state prim_order_gmem;
+ 
+    struct tu_draw_state vs_params;
