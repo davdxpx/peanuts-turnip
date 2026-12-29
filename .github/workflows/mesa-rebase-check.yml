@@ -51,6 +51,9 @@ jobs:
                   print(f"SKIP [{tid}]: series file not present yet ({series_rel})")
                   continue
               print(f"=== Checking target: {tid} ({series_rel}) ===")
+              # Later patches build on earlier ones, so apply them for real.
+              subprocess.run(["git", "-C", str(mesa_src), "reset", "-q", "--hard"], check=True)
+              subprocess.run(["git", "-C", str(mesa_src), "clean", "-qfd"], check=True)
               for raw in series_path.read_text(encoding="utf-8").splitlines():
                   line = raw.strip()
                   if not line or line.startswith("#"):
@@ -64,14 +67,19 @@ jobs:
                       failed.append((tid, line, "patch file missing"))
                       print(f"  MISSING: {line}")
                       continue
-                  proc = subprocess.run(
-                      ["git", "-C", str(mesa_src), "apply", "--check", str(patch.resolve())],
-                      capture_output=True,
-                      text=True,
-                      check=False,
-                  )
+                  def git_apply(*args):
+                      return subprocess.run(
+                          ["git", "-C", str(mesa_src), "apply", *args, str(patch.resolve())],
+                          capture_output=True,
+                          text=True,
+                          check=False,
+                      )
+
+                  proc = git_apply()
                   if proc.returncode == 0:
                       print(f"  OK: {patch.name}")
+                  elif git_apply("--reverse", "--check").returncode == 0:
+                      print(f"  UPSTREAM: {patch.name} is in Mesa main now, drop it at the next pin")
                   else:
                       failed.append((tid, patch.name, proc.stderr.strip()))
                       print(f"  CONFLICT: {patch.name}\n{proc.stderr.strip()}")
