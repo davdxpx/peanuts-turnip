@@ -1,0 +1,44 @@
+Subject: tu: honor persistent attachment feedback in every render pass
+SPDX-License-Identifier: GPL-3.0-only
+
+The feedback loop mask outlives a render pass, the decision to avoid GMEM does
+not, and setting the same mask again changes nothing. A later pass could render
+to tile memory while its shader read the old image.
+
+Found by chendo24 (Turnip Duo, MIT).
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index c5a0def..3d47546 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9117,17 +9117,18 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       tu6_build_depth_plane_z_mode<CHIP>(cmd, &cs);
+    }
+ 
+-   if (BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
+-                   MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE)) {
+-      if (cmd->vk.dynamic_graphics_state.feedback_loops &&
+-          !cmd->state.rp.disable_gmem) {
+-         perf_debug(
+-            cmd->device,
+-            "Disabling gmem due to VK_EXT_attachment_feedback_loop_layout");
+-         cmd->state.rp.disable_gmem = true;
+-         cmd->state.rp.force_render_mode_reason =
+-            "MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE";
+-      }
++   /* The mask outlives a render pass, the decision to avoid GMEM does not, and
++    * setting the same mask again does not make the state dirty. A sampled image
++    * can't show what is still in tile memory.
++    */
++   if (unlikely(cmd->vk.dynamic_graphics_state.feedback_loops) &&
++       !cmd->state.rp.disable_gmem) {
++      perf_debug(
++         cmd->device,
++         "Disabling gmem due to VK_EXT_attachment_feedback_loop_layout");
++      cmd->state.rp.disable_gmem = true;
++      cmd->state.rp.force_render_mode_reason =
++         "MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE";
+    }
+ 
+    if (dirty & TU_CMD_DIRTY_SHADER_CONSTS)

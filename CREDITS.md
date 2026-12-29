@@ -15,8 +15,10 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   ongoing Adreno 7xx/8xx bring-up in upstream Mesa. Pipeline memory pool,
   LRZ, Adreno 725/730 and SSBO load merge requests.
 - **Emma Anholt, Connor Abbott, Job Noorman, Rob Clark, Artem Peshkov, Birk
-  Skyum, Sangeetha Pokala, Rishav Sanjay, utzcoz, rusmitkov, Hugo223** - Authors
-  of the other changes in `patches/50-mesa-backports/`.
+  Skyum, Sangeetha Pokala, Rishav Sanjay, utzcoz, rusmitkov, Hugo223, Ali
+  Milhim, Enver Ikromov, Daniel Schürmann, Valentine Burley, Aras Pranckevicius,
+  sunshineinabox** - Authors of the other changes in
+  `patches/50-mesa-backports/`.
 - **Lakshman Chandu Kondreddy, Tupili Krishna Gowtham Reddy** (Qualcomm) -
   Adreno 845 and 850 device support.
 - **bylaws (`libadrenotools`)** - Android custom Adreno Vulkan driver loader
@@ -55,12 +57,21 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
 - **ZahakJ** - `VK_EXT_external_memory_host` (`gident` import) work for
   Android KGSL.
 
+- **`chendo24/turnip-adreno722-duo` (MIT)** - Big GPU pages, sparse aliasing
+  barriers, helper lanes for shuffles, the pipeline cache lookup order, sync
+  objects of a lost device, one vertex shader variant less, and the findings
+  behind the feedback loop and stencil LRZ fixes.
+- **`steinpdh/ocarina-native` (MIT)** - The Adreno 740 hang between draws that
+  spill registers and draws that do not.
+- **`Boboetto/TLOU2-ARM-Launcher` (GPL-2.0-or-later)** - Compute instruction
+  size written only when it grows.
+
 ## Additional Contributors and References
 
 - **Brian Degenhardt (`bmdhacks`, ARMSX2 Turnip)** - Command-stream BO
   retention/release on reset, static-to-dynamic draw state re-emission,
   Early-Z without LRZ for safe depth directions, and cached `/proc/meminfo`
-  `MemAvailable` reads.
+  `MemAvailable` reads. The replay cost in the autotuner.
 - **Leb-Sun** - `IMapper5` (`AIMapper`) stable-C gralloc backend and AHB
   UBWC swapchain usage hints.
 - **Vauzi-17** - A710/A720/A722 small-GMEM research and A8xx register tuning

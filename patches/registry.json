@@ -783,6 +783,448 @@
       "summary": "Keeps imported host memory out of the heap budget and mapped, and imports it as cached and IO coherent."
     },
     {
+      "id": "a845-a850-draw-params",
+      "path": "10-chip-support/0007-a845-a850-draw-params.patch",
+      "category": "10-chip-support",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "FD_DEV_FEATURES",
+      "affectsCacheUuid": true,
+      "upstreamRef": null,
+      "risk": "high",
+      "summary": "Base vertex, base instance and draw index from vertex shader registers on Adreno 845 and 850. Checked on a simulated GPU only."
+    },
+    {
+      "id": "kgsl-64k-windows",
+      "path": "00-android-kgsl/0011-64k-windows.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "issue 16460",
+      "risk": "medium",
+      "summary": "Starts every buffer at a 64 KiB window, because partly valid windows can read as zeros on Adreno 7xx and 8xx."
+    },
+    {
+      "id": "kgsl-big-gpu-pages",
+      "path": "00-android-kgsl/0012-big-gpu-pages.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "chendo24/turnip-adreno722-duo",
+      "risk": "low",
+      "summary": "Aligns big buffers so the GPU can map them with big pages."
+    },
+    {
+      "id": "feedback-loop-every-pass",
+      "path": "20-nvn-correctness/0003-feedback-loop-every-pass.patch",
+      "category": "20-nvn-correctness",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Applies a persistent attachment feedback mask in every render pass, not only the first."
+    },
+    {
+      "id": "helper-lanes-shuffle",
+      "path": "20-nvn-correctness/0004-helper-lanes-shuffle.patch",
+      "category": "20-nvn-correctness",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": "chendo24/turnip-adreno722-duo",
+      "risk": "medium",
+      "summary": "Keeps helper lanes alive for shuffles and dynamic lane reads in fragment shaders."
+    },
+    {
+      "id": "a740-spill-wait",
+      "path": "20-nvn-correctness/0005-a740-spill-wait.patch",
+      "category": "20-nvn-correctness",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "steinpdh/ocarina-native",
+      "risk": "medium",
+      "summary": "Waits between a draw whose vertex shader spills registers and one whose does not on Adreno 740."
+    },
+    {
+      "id": "sparse-alias-barriers",
+      "path": "30-perf-cpu-mem/0009-sparse-alias-barriers.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "chendo24/turnip-adreno722-duo",
+      "risk": "medium",
+      "summary": "Invalidates the shader cache for sparse aliasing only while aliased resources exist."
+    },
+    {
+      "id": "lrz-stencil-no-depth-write",
+      "path": "30-perf-cpu-mem/0010-lrz-stencil-no-depth-write.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Keeps LRZ writes after a stencil tested draw that writes no depth."
+    },
+    {
+      "id": "pipeline-cache-first",
+      "path": "30-perf-cpu-mem/0011-pipeline-cache-first.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "chendo24/turnip-adreno722-duo",
+      "risk": "medium",
+      "summary": "Looks in the pipeline cache before cloning and hashing the shaders of the libraries."
+    },
+    {
+      "id": "autotune-dead-band",
+      "path": "30-perf-cpu-mem/0012-autotune-dead-band.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Changes between GMEM and sysmem only for a win of 15 percent in the bandwidth estimate."
+    },
+    {
+      "id": "autotune-replay-cost",
+      "path": "30-perf-cpu-mem/0013-autotune-replay-cost.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_AUTOTUNE_REPLAY_K",
+      "affectsCacheUuid": false,
+      "upstreamRef": "bmdhacks/armsx2-turnip",
+      "risk": "medium",
+      "summary": "Counts what GMEM rendering pays for reading every draw again in each bin."
+    },
+    {
+      "id": "cs-instrlen-roll",
+      "path": "30-perf-cpu-mem/0014-cs-instrlen-roll.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "Boboetto/TLOU2-ARM-Launcher",
+      "risk": "medium",
+      "summary": "Writes the compute instruction size only when it grows."
+    },
+    {
+      "id": "no-unused-safe-const",
+      "path": "40-ir3-compiler/0003-no-unused-safe-const.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": "chendo24/turnip-adreno722-duo",
+      "risk": "low",
+      "summary": "Skips the safe-constant variant of vertex shaders that never need one."
+    },
+    {
+      "id": "lost-device-sync",
+      "path": "30-perf-cpu-mem/0015-lost-device-sync.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "chendo24/turnip-adreno722-duo",
+      "risk": "low",
+      "summary": "Wakes waiters of a lost device and leaves its sync objects alone."
+    },
+    {
+      "id": "mesa-mr-47042-early-preamble-constlen",
+      "path": "50-mesa-backports/0020-mr47042-early-preamble-constlen.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": "MR !47042",
+      "risk": "low",
+      "summary": "No early preamble for vertex stages with more than 256 constants."
+    },
+    {
+      "id": "mesa-mr-42153-early-preamble-reset",
+      "path": "50-mesa-backports/0021-mr42153-early-preamble-reset.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !42153",
+      "risk": "low",
+      "summary": "Resets early preambles at the start of every render pass."
+    },
+    {
+      "id": "mesa-mr-47794-null-variants",
+      "path": "50-mesa-backports/0022-mr47794-null-variants.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47794",
+      "risk": "low",
+      "summary": "Handles shaders that fail to compile instead of reading a null pointer."
+    },
+    {
+      "id": "mesa-mr-47856-ubo-range-base",
+      "path": "50-mesa-backports/0023-mr47856-ubo-range-base.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": "MR !47856",
+      "risk": "low",
+      "summary": "Takes the global base into account in the UBO range analysis."
+    },
+    {
+      "id": "mesa-mr-47855-opt-jump",
+      "path": "50-mesa-backports/0025-mr47855-opt-jump.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47855",
+      "risk": "low",
+      "summary": "Much less compile time in shaders with many blocks."
+    },
+    {
+      "id": "mesa-mr-47689-a735-ubwc",
+      "path": "50-mesa-backports/0026-mr47689-a735-ubwc.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47689",
+      "risk": "low",
+      "summary": "UBWC coherency quirk for Adreno 735 and X1-45."
+    },
+    {
+      "id": "mesa-mr-47656-a650-long-fs",
+      "path": "50-mesa-backports/0027-mr47656-a650-long-fs.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47656",
+      "risk": "medium",
+      "summary": "Sends events after long fragment shaders on Adreno 650 to avoid a hang."
+    },
+    {
+      "id": "mesa-mr-47166-mapper5-ubwc",
+      "path": "50-mesa-backports/0028-mr47166-mapper5-ubwc.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47166",
+      "risk": "low",
+      "summary": "Reads the UBWC metadata planes of buffers from newer Qualcomm gralloc."
+    },
+    {
+      "id": "mesa-mr-46065-nir-tables",
+      "path": "50-mesa-backports/0029-mr46065-nir-tables.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !46065",
+      "risk": "low",
+      "summary": "Shares the tables of the NIR algebraic passes, about 0.7 MiB less."
+    },
+    {
+      "id": "mesa-mr-46706-tied-dst",
+      "path": "50-mesa-backports/0030-mr46706-tied-dst.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": "MR !46706",
+      "risk": "low",
+      "summary": "Correct registers for reused atomic operands."
+    },
+    {
+      "id": "mesa-mr-47454-sparse-images",
+      "path": "50-mesa-backports/0031-mr47454-sparse-images.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47454",
+      "risk": "high",
+      "summary": "Allows sparse 2D images before Adreno 750 and keeps the sparse limits consistent."
+    },
+    {
+      "id": "mesa-mr-45698-load-bounds",
+      "path": "50-mesa-backports/0024-mr45698-load-bounds.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": "MR !45698",
+      "risk": "low",
+      "summary": "Keeps the bounds of loads that are split."
+    },
+    {
       "id": "mesa-mr-43714-sysmem-resolve-skip",
       "path": null,
       "category": "30-perf-cpu-mem",
@@ -817,22 +1259,6 @@
       "summary": "Folds abs and neg into sources. Needs signed zero tracking, and its author measured little gain after a rebase."
     },
     {
-      "id": "mesa-mr-47479-sparse-residency",
-      "path": null,
-      "category": "30-perf-cpu-mem",
-      "status": "candidate",
-      "targets": [
-        "universal",
-        "a6xx-a7xx",
-        "a7xx"
-      ],
-      "envToggle": null,
-      "affectsCacheUuid": false,
-      "upstreamRef": "MR !47479",
-      "risk": "medium",
-      "summary": "sparseResidencyImage2D before Adreno 750. Changes which path games take, needs its own test."
-    },
-    {
       "id": "mesa-mr-45973-a8xx-rgb10a2-alpha",
       "path": null,
       "category": "10-chip-support",
@@ -846,23 +1272,6 @@
       "upstreamRef": "MR !45973",
       "risk": "low",
       "summary": "Rescales 2-bit alpha of A2B10G10R10 on Adreno 8xx KGSL. Upstream only enables it for DXVK."
-    },
-    {
-      "id": "a845-a850-draw-params",
-      "path": "10-chip-support/0007-a845-a850-draw-params.patch",
-      "category": "10-chip-support",
-      "status": "active",
-      "targets": [
-        "universal",
-        "a6xx-a7xx",
-        "a7xx",
-        "a8xx"
-      ],
-      "envToggle": "FD_DEV_FEATURES",
-      "affectsCacheUuid": true,
-      "upstreamRef": null,
-      "risk": "high",
-      "summary": "Base vertex, base instance and draw index from vertex shader registers on Adreno 845 and 850. Checked on a simulated GPU only."
     }
   ]
 }

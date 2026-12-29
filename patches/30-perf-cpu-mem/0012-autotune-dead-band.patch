@@ -1,0 +1,49 @@
+Subject: tu/autotune: add a dead band to the bandwidth estimate
+SPDX-License-Identifier: GPL-3.0-only
+
+A pass near the line flipped between GMEM and sysmem every few frames. Change the
+mode for a clear win only (15%). The dead band of 0006 covered the profiled
+algorithm, which is not the default.
+
+Idea from quickfid/Drivers (GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index c1654dc..12e1d12 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1044,6 +1044,8 @@ struct tu_autotune::rp_history {
+     private:
+       exponential_average<uint32_t> mean_samples_passed;
+       std::atomic<uint32_t> samples_seen = 0;
++      std::atomic<uint32_t> last_draws = 0;
++      std::atomic<int8_t> last_sysmem = -1; /* -1: no choice yet */
+ 
+     public:
+       void update(uint32_t samples)
+@@ -1099,7 +1101,25 @@ struct tu_autotune::rp_history {
+           */
+          gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;
+ 
++         /* Change the mode only for a clear win (15%), or a pass near the line
++          * flips between the two every few frames.
++          */
++         const int8_t prev = last_sysmem.load(std::memory_order_relaxed);
+          bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
++         if (prev == 0)
++            select_sysmem = sysmem_bandwidth * 100 <= gmem_bandwidth * 85;
++         else if (prev == 1)
++            select_sysmem = gmem_bandwidth * 100 >= sysmem_bandwidth * 85;
++         last_sysmem.store(select_sysmem, std::memory_order_relaxed);
++
++         /* A pass that changed by more than a quarter is measured each time again. */
++         const uint32_t draws = rp_state->drawcall_count;
++         const uint32_t old_draws = last_draws.load(std::memory_order_relaxed);
++         if (draws * 4 > old_draws * 5 || draws * 5 < old_draws * 4) {
++            last_draws.store(draws, std::memory_order_relaxed);
++            samples_seen.store(0, std::memory_order_relaxed);
++         }
++
+          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+ 
+          UNUSED const VkExtent2D &extent = cmd_state->render_areas[0].extent;

@@ -5,7 +5,7 @@ What `peanuts-turnip` changes on top of the pinned Mesa commit
 is the one in `patches/series/*.series`; `patches/registry.json` has the
 machine-readable list. Each patch file names its author and source.
 
-## Active in `pn4`
+## Active in `pn5`
 
 ### `00-android-kgsl/`
 
@@ -21,6 +21,8 @@ machine-readable list. Each patch file names its author and source.
 | `0008-kgsl-lmkd-heap-headroom` | Reads `MemAvailable` at most every 100 ms and keeps `TU_LMKD_HEADROOM_PCT` (default `12`) free |
 | `0009-mr44464-snapalloc-ubwc` | Finds compressed buffers of newer Qualcomm gralloc versions |
 | `0010-kgsl-host-ptr-accounting` | Makes the import work: right size, IO coherent, not part of the heap budget, stays mapped, same GPU and CPU address where the kernel allows it |
+| `0011-64k-windows` | Starts every buffer at a 64 KiB window on 7xx and 8xx. Partly valid windows can read as zeros there |
+| `0012-big-gpu-pages` | Aligns big buffers so the GPU can use big pages |
 
 ### `10-chip-support/`
 
@@ -40,6 +42,9 @@ machine-readable list. Each patch file names its author and source.
 | --- | --- |
 | `0001-oq-batch-wfi-and-copy` | With `TU_OQ_WFI=2`: one wait per render pass for occlusion query results, and one packet per query in copies |
 | `0002-stale-draw-states` | Sends a dynamic state again after a pipeline that had it baked in |
+| `0003-feedback-loop-every-pass` | A persistent feedback loop mask keeps later passes out of tile memory too |
+| `0004-helper-lanes-shuffle` | Shuffles and dynamic lane reads in fragment shaders keep the lanes they read |
+| `0005-a740-spill-wait` | Adreno 740: a wait between draws whose vertex shader spills registers and draws whose does not, which could hang the GPU |
 
 ### `30-perf-cpu-mem/`
 
@@ -52,6 +57,13 @@ machine-readable list. Each patch file names its author and source.
 | `0006-autotune-hysteresis-and-throttle` | `TU_AUTOTUNE_STEADY_DIV` and `TU_AUTOTUNE_HYSTERESIS_PCT` |
 | `0007-trim-oversized-cs` | Gives an oversized command stream buffer back after 16 small recordings |
 | `0008-lrz-clear-before-draws` | A full depth clear before the first draw no longer costs the pass its LRZ |
+| `0009-sparse-alias-barriers` | Barriers invalidate the shader cache for sparse aliasing only while aliased resources exist |
+| `0010-lrz-stencil-no-depth-write` | A stencil tested draw without depth writes no longer ends LRZ writes for the pass |
+| `0011-pipeline-cache-first` | Looks in the pipeline cache before it clones and hashes library shaders |
+| `0012-autotune-dead-band` | A render pass changes between GMEM and sysmem for a clear win only |
+| `0013-autotune-replay-cost` | Counts that GMEM reads every draw again in each bin (`TU_AUTOTUNE_REPLAY_K`, `0` turns it off) |
+| `0014-cs-instrlen-roll` | Fewer register context rolls between dispatches |
+| `0015-lost-device-sync` | No crash in sync objects after the GPU was lost |
 
 ### `40-ir3-compiler/`
 
@@ -59,6 +71,7 @@ machine-readable list. Each patch file names its author and source.
 | --- | --- |
 | `0001-ir3-fewer-registers-vs-cs` | Frees registers earlier once 32 are live. Never in fragment shaders |
 | `0002-ir3-opt-max-iters-and-novs` | `IR3_OPT_MAX_ITERS`, `TU_NOVS_PREAMBLE` and the `--novs` build |
+| `0003-no-unused-safe-const` | Skips a second compile of vertex shaders that never use it |
 
 ### `50-mesa-backports/`
 
@@ -83,6 +96,18 @@ machine-readable list. Each patch file names its author and source.
 | `0017-mr46556-early-preamble` | `!46556` | Keeps shader preambles early |
 | `0018-mr47716-uniform-ssbo-ldib` | `!47716` | Read-only SSBO loads don't all go through the texture pipe |
 | `0019-mr47224-mad32-addh` | `!47224` | Cheaper integer address math |
+| `0020-mr47042-early-preamble-constlen` | `!47042` | No early preamble for vertex stages with more than 256 constants |
+| `0021-mr42153-early-preamble-reset` | `!42153` | Early preambles start fresh in every render pass |
+| `0022-mr47794-null-variants` | `!47794` | Shaders that fail to compile no longer crash the driver |
+| `0023-mr47856-ubo-range-base` | `!47856` | Right ranges for uniform global loads |
+| `0024-mr45698-load-bounds` | `!45698` | Right bounds for loads that are split |
+| `0025-mr47855-opt-jump` | `!47855` | Faster compiles of shaders with many blocks |
+| `0026-mr47689-a735-ubwc` | `!47689` | No stale compressed images on Adreno 735 and X1-45 |
+| `0027-mr47656-a650-long-fs` | `!47656` | Avoids a hang after long fragment shaders on Adreno 650 |
+| `0028-mr47166-mapper5-ubwc` | `!47166` | Compressed buffers of newer Qualcomm gralloc versions |
+| `0029-mr46065-nir-tables` | `!46065` | About 0.7 MiB less in the library |
+| `0030-mr46706-tied-dst` | `!46706` | Right registers for reused atomic operands |
+| `0031-mr47454-sparse-images` | `!47454` | Sparse 2D images before Adreno 750 |
 
 Open merge requests can still change. I read their review threads before taking
 them and drop a patch from here once Mesa has it.
@@ -99,7 +124,6 @@ them and drop a patch from here once Mesa has it.
 - **SVE, SVE2, `-ffast-math`, `-fmerge-all-constants`.**
 - **`!43714` (skip the sysmem resolve flush):** fails dynamic rendering tests
   with multiview in Mesa's CI.
-- **`!46706`:** `!47634` fixes the same problem at its cause.
 - **`!37924` (`opt_absneg`):** wrong for signed zeros without its second part,
   and its author measured little gain after the last rebase.
 - **A cap on `push_set.mapped_ptr`:** 32 push descriptors can't grow past a few
@@ -111,7 +135,5 @@ them and drop a patch from here once Mesa has it.
 
 ## Candidates
 
-- **`!47479` (`sparseResidencyImage2D` before Adreno 750):** games would take
-  another path, so it needs its own test.
 - **`!45973` (2-bit alpha on Adreno 8xx):** 500 lines that Mesa enables for DXVK
   only.

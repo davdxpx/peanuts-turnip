@@ -8,7 +8,7 @@ Author: Rishav Sanjay <rishavsanjay07@gmail.com>
 
 ---
 diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
-index dca550d..9940912 100644
+index 4a5e70f..51e7371 100644
 --- a/src/freedreno/ir3/ir3_sched.c
 +++ b/src/freedreno/ir3/ir3_sched.c
 @@ -185,7 +185,10 @@ sched_check_src_cond(struct ir3_instruction *instr,

@@ -1,0 +1,29 @@
+Subject: ir3/merge_regs: don't merge a tied dst and its src at different offsets
+SPDX-License-Identifier: MIT
+
+Wrong registers for reused atomic operands.
+
+Backport from Mesa (open merge request !46706, commits 49f9c21d42f).
+Author: Ali Milhim <alimilhim5@gmail.com>
+
+---
+diff --git a/src/freedreno/ir3/ir3_merge_regs.c b/src/freedreno/ir3/ir3_merge_regs.c
+index 720444c..9a78e40 100644
+--- a/src/freedreno/ir3/ir3_merge_regs.c
++++ b/src/freedreno/ir3/ir3_merge_regs.c
+@@ -306,6 +306,15 @@ merge_sets_interfere(struct ir3_liveness *live, struct ir3_merge_set *a,
+          if (can_skip_interference(&current, &other_dom[i]))
+             continue;
+ 
++         /* The dst is tied to this src, so they must use the same registers.
++          * Merging can still try to put them at different offsets, e.g. when
++          * lining up an atomic's data with a later store. Refuse that merge,
++          * so the data gets copied instead.
++          */
++         if (current.reg->tied && current.reg->tied->def == other_dom[i].reg &&
++             current.offset != other_dom[i].offset)
++            return true;
++
+          /* Ok, now we actually have to check interference. Since we know
+           * that other_dom[i] dominates current, this boils down to checking
+           * whether other_dom[i] is live after current.

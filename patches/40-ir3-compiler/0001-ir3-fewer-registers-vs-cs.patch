@@ -8,7 +8,7 @@ scheduling regression.
 
 ---
 diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
-index 5fbc460..dca550d 100644
+index 5fbc460..4a5e70f 100644
 --- a/src/freedreno/ir3/ir3_sched.c
 +++ b/src/freedreno/ir3/ir3_sched.c
 @@ -90,6 +90,7 @@ struct ir3_sched_ctx {
@@ -37,25 +37,22 @@ index 5fbc460..dca550d 100644
     if (writes_addr0(instr)) {
        if (ctx->addr0) {
           split_addr(ctx, &ctx->addr0, ctx->ir->a0_users,
-@@ -986,6 +991,17 @@ choose_instr(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes)
+@@ -990,6 +995,14 @@ choose_instr(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes)
+    if (chosen)
+       return chosen->instr;
  
-    dump_state(ctx);
- 
++   /* Meta instructions and splits stay first: they end the life of vectors. */
 +   if (ctx->live >= 8 * 4 &&
 +       ctx->block->shader->type != MESA_SHADER_FRAGMENT) {
-+      chosen = choose_instr_dec(ctx, notes, true);
-+      if (chosen)
-+         return chosen->instr;
-+
 +      chosen = choose_instr_dec(ctx, notes, false);
 +      if (chosen)
 +         return chosen->instr;
 +   }
 +
-    chosen = choose_instr_prio(ctx, notes);
+    chosen = choose_instr_dec(ctx, notes, true);
     if (chosen)
        return chosen->instr;
-@@ -1275,6 +1291,7 @@ sched_block(struct ir3_sched_ctx *ctx, struct ir3_block *block)
+@@ -1275,6 +1288,7 @@ sched_block(struct ir3_sched_ctx *ctx, struct ir3_block *block)
  
     ctx->remaining_kills = 0;
     ctx->remaining_tex = 0;

@@ -1,0 +1,99 @@
+Subject: tu/autotune: count what GMEM pays for replaying draws in every bin
+SPDX-License-Identifier: MIT
+
+In GMEM the CP reads every draw again in each bin. The estimate counted bytes
+only and picked GMEM for passes with many draws. TU_AUTOTUNE_REPLAY_K sets the
+cost per draw and bin, 0 turns it off.
+
+From bmdhacks/armsx2-turnip (MIT), rewritten for this tree.
+Author: Brian Degenhardt
+
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 12e1d12..67096bc 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1039,6 +1039,32 @@ struct tu_autotune::rp_history {
+    {
+    }
+ 
++   /* What GMEM pays for reading a draw once more in every bin after the first,
++    * in bytes of the bandwidth estimate. The CP reads the packets even when the
++    * draw is not in the bin. Measured by Brian Degenhardt for ARMSX2 on each of
++    * the listed GPUs, the default keeps the slow ones safe.
++    */
++   static uint64_t replay_bytes_per_draw_bin(const struct tu_physical_device *pdev)
++   {
++      static int64_t cost = -1;
++      if (cost < 0) {
++         static const struct { const char *name; uint32_t bytes; } table[] = {
++            { "FD650", 17000 },
++            { "Adreno (TM) 722", 1800 },
++            { "FD740", 72000 },
++         };
++         int64_t c = 6000;
++         const char *name = fd_dev_name(&pdev->dev_id);
++         for (const auto &entry : table) {
++            if (name && !strcmp(name, entry.name))
++               c = entry.bytes;
++         }
++         c = debug_get_num_option("TU_AUTOTUNE_REPLAY_K", c);
++         cost = CLAMP(c, 0, (int64_t) UINT32_MAX);
++      }
++      return cost;
++   }
++
+    /** Bandwidth Estimation Algorithm **/
+    struct bandwidth_algo {
+     private:
+@@ -1060,6 +1086,7 @@ struct tu_autotune::rp_history {
+       }
+ 
+       render_mode get_optimal_mode(rp_history &history,
++                                   const struct tu_physical_device *pdev,
+                                    const struct tu_cmd_state *cmd_state,
+                                    const struct tu_render_pass *pass,
+                                    const struct tu_framebuffer *framebuffer,
+@@ -1101,10 +1128,21 @@ struct tu_autotune::rp_history {
+           */
+          gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;
+ 
++         const VkExtent2D &tiles = cmd_state->tiling->vsc.tile_count;
++         const uint64_t bins = (uint64_t) tiles.width * tiles.height;
++         if (bins > 1)
++            gmem_bandwidth += (bins - 1) * rp_state->drawcall_count * replay_bytes_per_draw_bin(pdev);
++
+          /* Change the mode only for a clear win (15%), or a pass near the line
+           * flips between the two every few frames.
+           */
+-         const int8_t prev = last_sysmem.load(std::memory_order_relaxed);
++         const uint32_t draws = rp_state->drawcall_count;
++         const uint32_t old_draws = last_draws.load(std::memory_order_relaxed);
++         const bool changed = draws * 4 > old_draws * 5 || draws * 5 < old_draws * 4;
++         /* Passes on the same attachments share a history. The last choice says
++          * nothing about one with a different number of draws.
++          */
++         const int8_t prev = changed ? -1 : last_sysmem.load(std::memory_order_relaxed);
+          bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
+          if (prev == 0)
+             select_sysmem = sysmem_bandwidth * 100 <= gmem_bandwidth * 85;
+@@ -1113,9 +1151,7 @@ struct tu_autotune::rp_history {
+          last_sysmem.store(select_sysmem, std::memory_order_relaxed);
+ 
+          /* A pass that changed by more than a quarter is measured each time again. */
+-         const uint32_t draws = rp_state->drawcall_count;
+-         const uint32_t old_draws = last_draws.load(std::memory_order_relaxed);
+-         if (draws * 4 > old_draws * 5 || draws * 5 < old_draws * 4) {
++         if (changed) {
+             last_draws.store(draws, std::memory_order_relaxed);
+             samples_seen.store(0, std::memory_order_relaxed);
+          }
+@@ -2061,7 +2097,7 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+       return history.profiled.get_optimal_mode(history);
+ 
+    if (config.is_enabled(algorithm::BANDWIDTH))
+-      return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state);
++      return history.bandwidth.get_optimal_mode(history, device->physical_device, cmd_state, pass, framebuffer, rp_state);
+ 
+    return default_mode;
+ }
