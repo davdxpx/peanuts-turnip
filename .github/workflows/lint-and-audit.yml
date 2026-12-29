@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Lint and Audit
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: SPDX, JSON, LF, and patch series checks
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout peanuts-turnip
+        uses: actions/checkout@v4
+
+      - name: Verify GPL-3.0-only SPDX headers, LICENSE, JSON, LF, and dash hygiene
+        run: |
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          root = Path(".")
+          errors = []
+
+          # 1. LICENSE exists and LICENSE-MIT is removed.
+          lic = root / "LICENSE"
+          if not lic.is_file():
+              errors.append("Missing root LICENSE file")
+          else:
+              txt = lic.read_text(encoding="utf-8", errors="replace")
+              if "GNU GENERAL PUBLIC LICENSE" not in txt or "Version 3" not in txt:
+                  errors.append("Root LICENSE does not contain GPL-3.0 text")
+          if (root / "LICENSE-MIT").exists():
+              errors.append("LICENSE-MIT must be removed (repo is GPL-3.0-only)")
+
+          # 2. SPDX headers in verify/*.py, verify/*.sh, .github/workflows/*.yml.
+          spdx_targets = (
+              list((root / "verify").glob("*.py"))
+              + list((root / "verify").glob("*.sh"))
+              + list((root / ".github" / "workflows").glob("*.yml"))
+          )
+          for path in sorted(spdx_targets):
+              head = "\n".join(path.read_text(encoding="utf-8").splitlines()[:5])
+              if "SPDX-License-Identifier: GPL-3.0-only" not in head:
+                  errors.append(f"Missing GPL-3.0-only SPDX header: {path}")
+
+          # 3. Validate all JSON files under config/** and check target invariants.
+          forbidden_flags = ("-ffast-math", "-msve", "-msve2", "+sve", "+sve2")
+          for path in sorted((root / "config").rglob("*.json")):
+              raw = path.read_bytes()
+              if b"\r" in raw:
+                  errors.append(f"CRLF detected: {path}")
+              try:
+                  data = json.loads(raw.decode("utf-8"))
+              except Exception as exc:
+                  errors.append(f"Invalid JSON {path}: {exc}")
+                  continue
+              if path.name == "targets.json":
+                  targets = data.get("targets", {})
+                  expected = {"universal", "a6xx-opt", "a7xx-opt", "a7xx-pgo", "a8xx-gen8"}
+                  missing = expected - set(targets.keys())
+                  if missing:
+                      errors.append(f"targets.json missing targets: {sorted(missing)}")
+                  for tid, cfg in targets.items():
+                      if cfg.get("license") != "GPL-3.0-only":
+                          errors.append(f"targets.json[{tid}] license != GPL-3.0-only")
+                      for flag in cfg.get("cpuFlags", []):
+                          for bad in forbidden_flags:
+                              if bad in flag:
+                                  errors.append(f"targets.json[{tid}] forbidden flag {bad!r} in {flag!r}")
+                      series_rel = cfg.get("series")
+                      if not series_rel or not (root / series_rel).is_file():
+                          errors.append(f"targets.json[{tid}] missing series file: {series_rel}")
+              if path.name == "mesa.lock.json":
+                  if data.get("license") != "GPL-3.0-only":
+                      errors.append("mesa.lock.json license != GPL-3.0-only")
+
+          # 4. LF-only and no em/en dashes across docs, markdown, scripts, workflows.
+          text_paths = (
+              list(root.glob("*.md"))
+              + [root / "NOTICE", root / "LICENSE"]
+              + list((root / "docs").glob("*.md"))
+              + list((root / "verify").glob("*"))
+              + list((root / ".github" / "workflows").glob("*.yml"))
+              + list((root / "patches" / "series").glob("*.series"))
+          )
+          for path in sorted(p for p in text_paths if p.is_file()):
+              raw = path.read_bytes()
+              if b"\r" in raw:
+                  errors.append(f"CRLF detected: {path}")
+              if path.suffix in (".md", ".yml", ".json"):
+                  txt = raw.decode("utf-8", errors="replace")
+                  if "\u2014" in txt or "\u2013" in txt:
+                      errors.append(f"Em/en dash found in {path}")
+
+          # 5. Verify every patch referenced in patches/series/*.series exists.
+          for series_path in sorted((root / "patches" / "series").glob("*.series")):
+              for raw_line in series_path.read_text(encoding="utf-8").splitlines():
+                  line = raw_line.strip()
+                  if not line or line.startswith("#"):
+                      continue
+                  cands = [series_path.parent / line, root / "patches" / line, root / line]
+                  if not any(c.is_file() for c in cands):
+                      errors.append(f"Series {series_path} references missing patch: {line}")
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}", file=sys.stderr)
+              sys.exit(1)
+          print("PASS: LICENSE, SPDX headers, config JSON, LF endings, dashes, and patch series OK.")
+          PY
+
+      - name: Verify patch series apply cleanly against pinned Mesa commit
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          root = Path(".")
+          lock = json.loads((root / "config" / "mesa.lock.json").read_text(encoding="utf-8"))
+          mesa_repo = lock["mesa"]["repository"]
+          mesa_commit = lock["mesa"]["commit"]
+          mesa_dir = Path("/tmp/mesa-pinned")
+
+          subprocess.run(["git", "init", str(mesa_dir)], check=True)
+          subprocess.run(["git", "-C", str(mesa_dir), "remote", "add", "origin", mesa_repo], check=True)
+          subprocess.run(["git", "-C", str(mesa_dir), "fetch", "--depth", "1", "origin", mesa_commit], check=True)
+          subprocess.run(["git", "-C", str(mesa_dir), "checkout", "--detach", "FETCH_HEAD"], check=True)
+
+          failed = []
+          for series_path in sorted((root / "patches" / "series").glob("*.series")):
+              print(f"=== Checking series: {series_path} ===")
+              subprocess.run(["git", "-C", str(mesa_dir), "checkout", "--force", "FETCH_HEAD"], check=True)
+              subprocess.run(["git", "-C", str(mesa_dir), "clean", "-fd"], check=True)
+              for raw_line in series_path.read_text(encoding="utf-8").splitlines():
+                  line = raw_line.strip()
+                  if not line or line.startswith("#"):
+                      continue
+                  patch = next(
+                      c for c in (series_path.parent / line, root / "patches" / line, root / line) if c.is_file()
+                  )
+                  proc = subprocess.run(
+                      ["git", "-C", str(mesa_dir), "apply", "--check", str(patch.resolve())],
+                      capture_output=True,
+                      text=True,
+                      check=False,
+                  )
+                  if proc.returncode == 0:
+                      subprocess.run(["git", "-C", str(mesa_dir), "apply", str(patch.resolve())], check=True)
+                      print(f"  OK: {patch.name}")
+                  else:
+                      failed.append((series_path.name, patch.name, proc.stderr.strip()))
+                      print(f"  CONFLICT: {patch.name}\n{proc.stderr.strip()}")
+                      break
+
+          if failed:
+              print(f"FAIL: {len(failed)} patch conflict(s) against pinned Mesa {mesa_commit[:10]}.", file=sys.stderr)
+              sys.exit(1)
+          print(f"PASS: All patch series pass git apply --check on {mesa_commit[:10]}.")
+          PY

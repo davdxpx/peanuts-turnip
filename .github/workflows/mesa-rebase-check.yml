@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Mesa Rebase Check
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebase-check:
+    name: Dry-run patches against latest Mesa main
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout peanuts-turnip
+        uses: actions/checkout@v4
+
+      - name: Clone Mesa main (shallow)
+        run: |
+          REPO="$(python3 -c 'import json;print(json.load(open("config/mesa.lock.json"))["mesa"]["repository"])')"
+          git clone --depth 1 --branch main "$REPO" /tmp/mesa-main
+          echo "Mesa main HEAD: $(git -C /tmp/mesa-main rev-parse HEAD)"
+
+      - name: Dry-run apply every target patch series
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          repo_root = Path(".")
+          mesa_src = Path("/tmp/mesa-main")
+          targets = json.loads((repo_root / "config" / "targets.json").read_text(encoding="utf-8"))["targets"]
+          failed = []
+
+          for tid, cfg in targets.items():
+              series_rel = cfg.get("series")
+              if not series_rel:
+                  continue
+              series_path = repo_root / series_rel
+              if not series_path.is_file():
+                  print(f"SKIP [{tid}]: series file not present yet ({series_rel})")
+                  continue
+              print(f"=== Checking target: {tid} ({series_rel}) ===")
+              for raw in series_path.read_text(encoding="utf-8").splitlines():
+                  line = raw.strip()
+                  if not line or line.startswith("#"):
+                      continue
+                  patch = series_path.parent / line
+                  if not patch.is_file():
+                      patch = repo_root / "patches" / line
+                  if not patch.is_file():
+                      patch = repo_root / line
+                  if not patch.is_file():
+                      failed.append((tid, line, "patch file missing"))
+                      print(f"  MISSING: {line}")
+                      continue
+                  proc = subprocess.run(
+                      ["git", "-C", str(mesa_src), "apply", "--check", str(patch.resolve())],
+                      capture_output=True,
+                      text=True,
+                      check=False,
+                  )
+                  if proc.returncode == 0:
+                      print(f"  OK: {patch.name}")
+                  else:
+                      failed.append((tid, patch.name, proc.stderr.strip()))
+                      print(f"  CONFLICT: {patch.name}\n{proc.stderr.strip()}")
+
+          if failed:
+              print(f"\nFAIL: {len(failed)} patch conflict(s) detected against Mesa main.", file=sys.stderr)
+              sys.exit(1)
+          print("\nPASS: All available patch series checked cleanly against Mesa main.")
+          PY

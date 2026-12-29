@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Build and Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional tag to publish a GitHub release (for example v27.0.0-pn2)"
+        required: false
+        type: string
+      pgo_mode:
+        description: "PGO mode override for matrix builds"
+        required: false
+        default: "off"
+        type: choice
+        options:
+          - off
+          - gen
+          - use
+      pgo_profile:
+        description: "Path to merged .profdata inside workspace for a7xx-pgo / pgo_mode=use"
+        required: false
+        default: ""
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: universal
+            label: universal
+            novs: false
+          - target: a6xx-opt
+            label: a6xx-opt
+            novs: false
+          - target: a7xx-opt
+            label: a7xx-opt
+            novs: false
+          - target: a7xx-opt
+            label: a7xx-opt-novs
+            novs: true
+          - target: a7xx-pgo
+            label: a7xx-pgo
+            novs: false
+          - target: a7xx-pgo
+            label: a7xx-pgo-novs
+            novs: true
+          - target: a8xx-gen8
+            label: a8xx-gen8
+            novs: false
+
+    steps:
+      - name: Checkout peanuts-turnip
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl unzip zip git jq build-essential pkg-config \
+            meson ninja-build bison flex patchelf python3 python3-mako \
+            python3-yaml python3-packaging glslang-tools spirv-tools \
+            llvm-18 clang-18 lld-18 bolt-18
+
+      - name: Read lockfile metadata
+        id: lock
+        run: |
+          echo "mesa_repo=$(jq -r '.mesa.repository' config/mesa.lock.json)" >> "$GITHUB_OUTPUT"
+          echo "mesa_commit=$(jq -r '.mesa.commit' config/mesa.lock.json)" >> "$GITHUB_OUTPUT"
+          echo "ndk_rev=$(jq -r '.ndk.revision' config/mesa.lock.json)" >> "$GITHUB_OUTPUT"
+          echo "ndk_archive=$(jq -r '.ndk.archive' config/mesa.lock.json)" >> "$GITHUB_OUTPUT"
+          echo "ndk_url=$(jq -r '.ndk.url' config/mesa.lock.json)" >> "$GITHUB_OUTPUT"
+          echo "ndk_sha256=$(jq -r '.ndk.sha256' config/mesa.lock.json)" >> "$GITHUB_OUTPUT"
+          echo "lib_name=$(jq -r '.libName' config/mesa.lock.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Android NDK
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: /opt/android-ndk-${{ steps.lock.outputs.ndk_rev }}
+          key: ndk-${{ steps.lock.outputs.ndk_rev }}-${{ steps.lock.outputs.ndk_sha256 }}
+
+      - name: Install Android NDK
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "/tmp/${{ steps.lock.outputs.ndk_archive }}" "${{ steps.lock.outputs.ndk_url }}"
+          echo "${{ steps.lock.outputs.ndk_sha256 }}  /tmp/${{ steps.lock.outputs.ndk_archive }}" | sha256sum -c -
+          unzip -q "/tmp/${{ steps.lock.outputs.ndk_archive }}" -d /opt
+          rm -f "/tmp/${{ steps.lock.outputs.ndk_archive }}"
+
+      - name: Checkout pinned Mesa commit
+        run: |
+          mkdir -p /opt/mesa-src
+          git -C /opt/mesa-src init
+          git -C /opt/mesa-src remote add origin "${{ steps.lock.outputs.mesa_repo }}"
+          git -C /opt/mesa-src fetch --depth 1 origin "${{ steps.lock.outputs.mesa_commit }}"
+          git -C /opt/mesa-src checkout --detach FETCH_HEAD
+
+      - name: Build, package, and audit driver
+        id: build_step
+        env:
+          ANDROID_NDK_HOME: /opt/android-ndk-${{ steps.lock.outputs.ndk_rev }}
+          PATH: /usr/lib/llvm-18/bin:/opt/android-ndk-${{ steps.lock.outputs.ndk_rev }}/toolchains/llvm/prebuilt/linux-x86_64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        run: |
+          NOVS_FLAG=""
+          if [ "${{ matrix.novs }}" = "true" ]; then
+            NOVS_FLAG="--novs"
+          fi
+          PGO_MODE="${{ github.event.inputs.pgo_mode || 'off' }}"
+          PGO_PROF="${{ github.event.inputs.pgo_profile || '' }}"
+          PGO_ARGS=""
+          if [ "${{ matrix.target }}" = "a7xx-pgo" ] && [ "$PGO_MODE" = "off" ]; then
+            if [ -n "$PGO_PROF" ] && [ -f "$PGO_PROF" ]; then
+              PGO_MODE="use"
+              PGO_ARGS="--pgo-profile $PGO_PROF"
+            elif [ -f "work/turnip-a7xx.profdata" ]; then
+              PGO_MODE="use"
+              PGO_ARGS="--pgo-profile work/turnip-a7xx.profdata"
+            else
+              echo "SKIP: No PGO profile found for a7xx-pgo; pass pgo_profile input or commit trace."
+              echo "skipped=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$PGO_MODE" = "use" ] && [ -n "$PGO_PROF" ]; then
+            PGO_ARGS="--pgo-profile $PGO_PROF"
+          fi
+          echo "effective_pgo_mode=$PGO_MODE" >> "$GITHUB_OUTPUT"
+          echo "skipped=false" >> "$GITHUB_OUTPUT"
+          python3 build/build.py \
+            --target "${{ matrix.target }}" \
+            --mesa-src /opt/mesa-src \
+            --ndk "$ANDROID_NDK_HOME" \
+            --out "dist-${{ matrix.label }}" \
+            --pgo-mode "$PGO_MODE" \
+            $PGO_ARGS \
+            $NOVS_FLAG
+
+      - name: Run explicit ELF audit gate
+        if: steps.build_step.outputs.skipped != 'true'
+        run: |
+          AUDIT_FLAGS=""
+          if [ "${{ steps.build_step.outputs.effective_pgo_mode }}" = "gen" ]; then
+            AUDIT_FLAGS="--allow-pgo-gen"
+          fi
+          for zip_file in "dist-${{ matrix.label }}"/*.zip; do
+            python3 verify/elf_audit.py "$zip_file" --lib-name "${{ steps.lock.outputs.lib_name }}" $AUDIT_FLAGS
+          done
+
+      - name: Upload target artifact
+        if: steps.build_step.outputs.skipped != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: turnip-${{ matrix.label }}
+          path: dist-${{ matrix.label }}/*
+          if-no-files-found: error
+
+  publish:
+    name: Merge manifest and publish release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout peanuts-turnip
+        uses: actions/checkout@v4
+
+      - name: Download all driver artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+
+      - name: Assemble dist/ and merged manifest.json
+        run: |
+          mkdir -p dist
+          python3 - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+
+          dl_root = Path("downloaded")
+          dist = Path("dist")
+          dist.mkdir(parents=True, exist_ok=True)
+
+          merged = None
+          drivers = []
+          for part in sorted(dl_root.glob("turnip-*")):
+              for item in part.iterdir():
+                  if item.suffix == ".zip":
+                      shutil.copy2(item, dist / item.name)
+              mf = part / "manifest.json"
+              if mf.is_file():
+                  data = json.loads(mf.read_text(encoding="utf-8"))
+                  if merged is None:
+                      merged = dict(data)
+                  drivers.extend(data.get("drivers", []))
+
+          if merged is None:
+              raise SystemExit("ERROR: No manifest.json found in downloaded artifacts.")
+
+          by_id = {d["id"]: d for d in drivers}
+          merged["drivers"] = [by_id[k] for k in sorted(by_id.keys())]
+          (dist / "manifest.json").write_text(
+              json.dumps(merged, indent=2) + "\n", encoding="utf-8", newline="\n"
+          )
+          print(f"Merged {len(merged['drivers'])} driver entry(ies) into dist/manifest.json")
+          PY
+          ls -lh dist/
+
+      - name: Upload combined release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: peanuts-turnip-dist
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.release_tag || github.ref_name }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "peanuts-turnip $TAG" --generate-notes
+          gh release upload "$TAG" dist/*.zip dist/manifest.json --clobber
