@@ -18,7 +18,7 @@ in build/build.py (pgo_binary_id_wrap.c).
 
 ---
 diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
-index d735338..a0add39 100644
+index 499c72b..373553d 100644
 --- a/src/freedreno/vulkan/tu_device.cc
 +++ b/src/freedreno/vulkan/tu_device.cc
 @@ -9,6 +9,11 @@
@@ -33,7 +33,7 @@ index d735338..a0add39 100644
  #ifdef MAJOR_IN_MKDEV
  #include <sys/mkdev.h>
  #endif
-@@ -2872,6 +2877,83 @@ tu_device_destroy_mutexes(struct tu_device *device)
+@@ -2922,6 +2927,83 @@ tu_device_destroy_mutexes(struct tu_device *device)
     }
  }
  
@@ -117,7 +117,7 @@ index d735338..a0add39 100644
  VKAPI_ATTR VkResult VKAPI_CALL
  tu_CreateDevice(VkPhysicalDevice physicalDevice,
                  const VkDeviceCreateInfo *pCreateInfo,
-@@ -2954,6 +3036,27 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+@@ -3004,6 +3086,27 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
                                 "vk_device_init failed");
     }
  
@@ -145,7 +145,7 @@ index d735338..a0add39 100644
     device->instance = physical_device->instance;
     device->physical_device = physical_device;
     device->device_idx = device->physical_device->device_count++;
-@@ -3395,6 +3498,10 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+@@ -3445,6 +3548,10 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
     if (!device)
        return;
  

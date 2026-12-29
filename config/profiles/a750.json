@@ -3,7 +3,7 @@
   "profile": "a750",
   "generation": "a7xx",
   "displayName": "Adreno 750 / 753 (Snapdragon 8 Gen 3)",
-  "chipIds": ["0x07050000", "0x07050300"],
+  "chipIds": ["0x43051401", "0x43051701"],
   "chips": ["750", "753"],
   "minApi": 31,
   "recommendedTargets": ["a7xx-pgo", "a7xx-opt", "universal"],

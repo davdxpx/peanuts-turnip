@@ -8,10 +8,10 @@ of a fixed 10% headroom to reduce Android LMKD kills.
 
 ---
 diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
-index eba732b..efc0ff0 100644
+index ec2f2e2..499c72b 100644
 --- a/src/freedreno/vulkan/tu_device.cc
 +++ b/src/freedreno/vulkan/tu_device.cc
-@@ -31,7 +31,10 @@
+@@ -26,7 +26,10 @@
  #include "util/disk_cache.h"
  #include "util/driconf.h"
  #include "util/hex.h"
@@ -22,19 +22,21 @@ index eba732b..efc0ff0 100644
  #include "util/u_atomic.h"
  #include "util/u_debug.h"
  #include "util/u_process.h"
-@@ -2188,20 +2191,59 @@ tu_get_system_heap_size(struct tu_physical_device *physical_device)
+@@ -2183,20 +2186,61 @@ tu_get_system_heap_size(struct tu_physical_device *physical_device)
     return available_ram;
  }
  
++/* When MemAvailable was last read, 0 = read it again. */
++static std::atomic<uint64_t> available_memory_ts_ns{0};
++
 +static bool
 +tu_get_cached_available_memory(uint64_t *size)
 +{
 +   static constexpr uint64_t CACHE_TTL_NS = 100'000'000ull; /* 100 ms */
-+   static std::atomic<uint64_t> cached_ts_ns{0};
 +   static std::atomic<uint64_t> cached_bytes{0};
 +
 +   uint64_t now = os_time_get_nano();
-+   uint64_t ts = cached_ts_ns.load(std::memory_order_acquire);
++   uint64_t ts = available_memory_ts_ns.load(std::memory_order_acquire);
 +   if (ts != 0 && now >= ts && (now - ts) < CACHE_TTL_NS) {
 +      *size = cached_bytes.load(std::memory_order_relaxed);
 +      return true;
@@ -45,7 +47,7 @@ index eba732b..efc0ff0 100644
 +      return false;
 +
 +   cached_bytes.store(avail, std::memory_order_relaxed);
-+   cached_ts_ns.store(now ? now : 1, std::memory_order_release);
++   available_memory_ts_ns.store(now ? now : 1, std::memory_order_release);
 +   *size = avail;
 +   return true;
 +}

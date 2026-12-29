@@ -3,7 +3,7 @@
   "profile": "a740",
   "generation": "a7xx",
   "displayName": "Adreno 740 (Snapdragon 8 Gen 2)",
-  "chipIds": ["0x07040000"],
+  "chipIds": ["0x43050a01"],
   "chips": ["740"],
   "minApi": 31,
   "recommendedTargets": ["a7xx-pgo", "a7xx-opt", "universal"],

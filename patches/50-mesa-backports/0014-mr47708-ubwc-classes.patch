@@ -1,0 +1,105 @@
+Subject: tu: add missing UBWC compatibility classes
+SPDX-License-Identifier: MIT
+
+Images with a format list of B8G8R8A8, R16, 10-bit or float formats of one
+family keep compression.
+
+Backport from Mesa (open merge request !47708, commits 34a3d6b7e04 b18825f2a63 c82673aae24).
+Author: rusmitkov <rusmitkov@gmail.com>
+
+---
+diff --git a/src/freedreno/common/freedreno_ubwc.h b/src/freedreno/common/freedreno_ubwc.h
+index a85ea6f..3a73930 100644
+--- a/src/freedreno/common/freedreno_ubwc.h
++++ b/src/freedreno/common/freedreno_ubwc.h
+@@ -17,6 +17,7 @@ enum fd6_ubwc_compat_type {
+    FD6_UBWC_R8G8B8A8_UNORM,
+    FD6_UBWC_R8G8B8A8_INT,
+    FD6_UBWC_B8G8R8A8_UNORM,
++   FD6_UBWC_B8G8R8A8_INT,
+    FD6_UBWC_R16G16_UNORM,
+    FD6_UBWC_R16G16_INT,
+    FD6_UBWC_R16G16B16A16_UNORM,
+@@ -25,6 +26,8 @@ enum fd6_ubwc_compat_type {
+    FD6_UBWC_R32G32_INT,
+    FD6_UBWC_R32G32B32A32_INT,
+    FD6_UBWC_R32_FLOAT,
++   FD6_UBWC_R16_INT,
++   FD6_UBWC_A2B10G10R10_INT,
+ };
+ 
+ static inline enum fd6_ubwc_compat_type
+@@ -81,6 +84,19 @@ fd6_ubwc_compat_mode(const struct fd_dev_info *info, enum pipe_format format)
+    case PIPE_FORMAT_R16G16B16A16_SINT:
+       return FD6_UBWC_R16G16B16A16_INT;
+ 
++   case PIPE_FORMAT_R16_UNORM:
++   case PIPE_FORMAT_R16_SNORM:
++   case PIPE_FORMAT_R16_UINT:
++   case PIPE_FORMAT_R16_SINT:
++   case PIPE_FORMAT_R16_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R16_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_R10G10B10A2_UNORM:
++   case PIPE_FORMAT_R10G10B10A2_UINT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_A2B10G10R10_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
+    case PIPE_FORMAT_R32_UINT:
+    case PIPE_FORMAT_R32_SINT:
+       return FD6_UBWC_R32_INT;
+@@ -93,18 +109,48 @@ fd6_ubwc_compat_mode(const struct fd_dev_info *info, enum pipe_format format)
+    case PIPE_FORMAT_R32G32B32A32_SINT:
+       return FD6_UBWC_R32G32B32A32_INT;
+ 
+-   case PIPE_FORMAT_Z32_FLOAT:
++   case PIPE_FORMAT_R16G16_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R16G16_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_R16G16B16A16_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R16G16B16A16_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
+    case PIPE_FORMAT_R32_FLOAT:
+-      /* TODO: a630 blob allows these, but not a660.  When is it legal? */
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R32_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_R32G32_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R32G32_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_R32G32B32A32_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R32G32B32A32_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_Z32_FLOAT:
+       return FD6_UBWC_UNKNOWN_COMPAT;
+ 
+    case PIPE_FORMAT_B8G8R8A8_UNORM:
+    case PIPE_FORMAT_B8G8R8A8_SRGB:
+-      /* The blob doesn't list these as compatible, but they surely are.
+-       * freedreno's happy to cast between them, and zink would really like
++      /* The blob doesn't list any of the B8G8R8A8 family as compatible, but
++       * the family agrees with itself: the formats only differ in how the
++       * same 32 bits are interpreted, so they share both the tiled layout
++       * (the swap is the same for all of them) and the UBWC encoding.
++       * freedreno is happy to cast between them, and zink would really like
+        * to.
+        */
+-      return FD6_UBWC_B8G8R8A8_UNORM;
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_B8G8R8A8_INT : FD6_UBWC_B8G8R8A8_UNORM;
++
++   case PIPE_FORMAT_B8G8R8A8_SNORM:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_B8G8R8A8_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_B8G8R8A8_UINT:
++   case PIPE_FORMAT_B8G8R8A8_SINT:
++      return FD6_UBWC_B8G8R8A8_INT;
+ 
+    default:
+       return FD6_UBWC_UNKNOWN_COMPAT;

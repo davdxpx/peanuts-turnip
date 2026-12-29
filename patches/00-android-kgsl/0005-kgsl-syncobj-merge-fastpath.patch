@@ -6,10 +6,10 @@ or one KGSL syncobj.
 
 ---
 diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
-index dcd675a..45e92a0 100644
+index 21bbc6f..741f6c8 100644
 --- a/src/freedreno/vulkan/tu_knl_kgsl.cc
 +++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
-@@ -1221,6 +1221,20 @@ kgsl_syncobj_merge(struct tu_device *device,
+@@ -1292,6 +1292,20 @@ kgsl_syncobj_merge(struct tu_device *device,
                     uint32_t count,
                     struct kgsl_syncobj *out)
  {

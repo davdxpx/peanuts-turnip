@@ -8,7 +8,7 @@ TU_NOVS_PREAMBLE=1 (defaulting to true when compiled with
 
 ---
 diff --git a/src/freedreno/ir3/ir3_legalize.c b/src/freedreno/ir3/ir3_legalize.c
-index 8abf997..f41a2b1 100644
+index 8abf997..0514ec0 100644
 --- a/src/freedreno/ir3/ir3_legalize.c
 +++ b/src/freedreno/ir3/ir3_legalize.c
 @@ -7,6 +7,7 @@

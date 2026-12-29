@@ -10,7 +10,7 @@ min_avg against division by zero and make locked/settled atomic.
 
 ---
 diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
-index ce8927f..c1654dc 100644
+index ce8927f3..c1654dc 100644
 --- a/src/freedreno/vulkan/tu_autotune.cc
 +++ b/src/freedreno/vulkan/tu_autotune.cc
 @@ -1033,6 +1033,7 @@ struct tu_autotune::rp_history {

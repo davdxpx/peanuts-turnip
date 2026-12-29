@@ -27,9 +27,10 @@ TARGETS_FILE = CONFIG_DIR / "targets.json"
 CROSS_TEMPLATE = REPO_ROOT / "build" / "meson-android-aarch64.ini.in"
 PACKAGE_SCRIPT = REPO_ROOT / "build" / "package.py"
 AUDIT_SCRIPT = REPO_ROOT / "verify" / "elf_audit.py"
+CHIP_SCRIPT = REPO_ROOT / "verify" / "chip_check.py"
 
 FORBIDDEN_FLAGS = ("-ffast-math", "-msve", "-msve2", "+sve", "+sve2")
-DEFAULT_DRIVER_VERSION = "27.0.0-pn3"
+DEFAULT_DRIVER_VERSION = "27.0.0-pn4"
 DEFAULT_LLVM_PROFILE_FILE = "/sdcard/Android/data/dev.peanuts.android.test/files/pgo/turnip-%p.profraw"
 
 TARGET_ALIASES = {
@@ -515,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             print(f"NOTE: [dry-run] patch series not present yet: {series_path}")
+
+    run_cmd([sys.executable, str(CHIP_SCRIPT), str(args.mesa_src), resolved_key], dry_run=args.dry_run)
 
     tu_build_id = compute_tu_build_id(
         target_id=resolved_key,

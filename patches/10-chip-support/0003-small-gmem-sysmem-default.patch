@@ -1,23 +1,24 @@
-Subject: tu: default small-GMEM A7xx/A8xx parts to sysmem rendering
+Subject: tu/a8xx: default Adreno 810, 812 and 829 to sysmem rendering
 SPDX-License-Identifier: GPL-3.0-only
 
-Default A710, A720, A722, A810, A812, and A829 to sysmem rendering unless
-TU_DEBUG=gmem is requested.
+Tiled rendering still flickers on these parts in community drivers. Use sysmem
+there unless TU_DEBUG=gmem is set.
+
+Adreno 710, 720 and 722 are no longer listed: Mesa fixed the cause of their
+stale tiles (65dba12a4, b374f8b63, both in the pinned commit), and forcing
+sysmem costs them a lot of speed.
 
 ---
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index febf0fa..0c8166f 100644
+index 0891838..223e005 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
-@@ -1568,6 +1568,17 @@ use_sysmem_rendering(struct tu_cmd_buffer *cmd,
+@@ -1568,6 +1568,14 @@ use_sysmem_rendering(struct tu_cmd_buffer *cmd,
        return false;
     }
  
 +   uint32_t chip_id = cmd->device->physical_device->dev_id.chip_id & 0xffffffffu;
-+   if (chip_id == 0x07010000u || /* A710 */
-+       chip_id == 0x43020000u || /* A720 */
-+       chip_id == 0x43020100u || /* A722 */
-+       chip_id == 0x44010000u || /* A810 */
++   if (chip_id == 0x44010000u || /* A810 */
 +       chip_id == 0x44010200u || /* A812 */
 +       chip_id == 0x44030a20u) { /* A829 */
 +      cmd->state.rp.force_render_mode_reason = "Small-GMEM sysmem default";

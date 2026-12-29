@@ -1,71 +1,134 @@
-Subject: tu/query: add TU_OQ_WFI=2 batched barrier and tight 32-bit OQ copy
+Subject: tu/query: wait for occlusion results once per render pass
 SPDX-License-Identifier: GPL-3.0-only
 
-When TU_OQ_WFI=2 is set, defer per-query counter barriers inside render
-passes until render-pass end or before global draw predication, keeping
-the upstream RB_DONE_TS availability ordering intact. Default remains 0
-(per-query barrier). Also fast-path contiguous partial 32-bit occlusion
-query copies with a single CS reservation.
+With TU_OQ_WFI=2 (Peanuts Native sets it when meta.json says
+supportsQueryWaitSkip) queries that end inside a render pass no longer drain
+the GPU one by one. The pass epilogue waits once for all results with
+tu7_wait_for_rb_done(), and the CP then writes the availability of every query
+itself, instead of one RB_DONE_TS event per query.
+
+Because availability is now written in CP order, vkCmdCopyQueryPoolResults()
+with VK_QUERY_RESULT_WAIT_BIT has nothing left to poll: a 32-bit copy is one
+CP_MEM_TO_MEM per query. The earlier fast path only took PARTIAL copies
+without WAIT, which Peanuts Native never issues.
+
+A query that ended without a wait is still drained before global draw
+predication is set up, also when the predicated draws come from an appended
+command stream.
+
+The default (TU_OQ_WFI unset) stays the upstream behaviour. Batched waits are
+an idea of Asterwake and Evenwake (GPL-3.0).
 
 ---
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index febf0fa..7735c97 100644
+index 5db7621..16bc6c1 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
-@@ -4376,6 +4376,15 @@ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
+@@ -4376,6 +4376,23 @@ tu_cmd_render_sysmem(struct tu_cmd_buffer *cmd,
+    tu_trace_end_render_pass<CHIP>(cmd, false, NULL);
+ }
+ 
++/* Drain occlusion queries that ended in this pass without a wait. Global
++ * draw predication must not be set up while the GPU is still counting them.
++ */
++static void
++tu_wait_pending_occlusion_queries(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
++{
++   if (!cmd->state.rp.oq_pending_wfi)
++      return;
++
++   tu_cs_emit_wfi(cs);
++   if (cmd->device->physical_device->info->chip >= A8XX) {
++      tu_cs_emit_pkt7(cs, CP_BARRIER, 1);
++      tu_cs_emit(cs, 1);
++   }
++   cmd->state.rp.oq_pending_wfi = false;
++}
++
+ template <chip CHIP>
+ void
+ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
+@@ -4394,6 +4411,12 @@ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
     else
        tu_cmd_render_tiles<CHIP>(cmd_buffer, rp_ctx, fdm_offsets);
  
-+   if (cmd_buffer->state.rp.oq_pending_wfi) {
-+      tu_cs_emit_wfi(&cmd_buffer->cs);
-+      if (CHIP >= A8XX) {
-+         tu_cs_emit_pkt7(&cmd_buffer->cs, CP_BARRIER, 1);
-+         tu_cs_emit(&cmd_buffer->cs, 1);
-+      }
-+      cmd_buffer->state.rp.oq_pending_wfi = false;
-+   }
++   /* The epilogue has waited for the pass's own queries. One begun outside of
++    * the pass was counted around it and still needs a wait.
++    */
++   if (cmd_buffer->state.rendering_occlusion_query_iova)
++      tu_wait_pending_occlusion_queries(cmd_buffer, &cmd_buffer->cs);
 +
     tu_occlusion_query_render_end<CHIP>(cmd_buffer);
  }
  
-@@ -6520,6 +6529,7 @@ tu_render_pass_state_merge(struct tu_cmd_buffer *cmd, const struct tu_render_pas
+@@ -6545,6 +6568,10 @@ tu_render_pass_state_merge(struct tu_cmd_buffer *cmd, const struct tu_render_pas
     dst->has_prim_generated_query_in_rp |= src->has_prim_generated_query_in_rp;
     dst->has_vtx_stats_query_in_rp |= src->has_vtx_stats_query_in_rp;
     dst->has_zpass_done_sample_count_write_in_rp |= src->has_zpass_done_sample_count_write_in_rp;
++   /* Predication in the appended draws could not see our pending queries. */
++   if (src->draw_cs_writes_to_cond_pred)
++      tu_wait_pending_occlusion_queries(cmd, cs);
 +   dst->oq_pending_wfi |= src->oq_pending_wfi;
     dst->disable_gmem |= src->disable_gmem;
     dst->sysmem_single_prim_mode |= src->sysmem_single_prim_mode;
     dst->lrz_disable_for_next_rp |= src->lrz_disable_for_next_rp;
-@@ -11153,6 +11163,15 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
+@@ -11219,6 +11246,8 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
     tu_cs_emit_pkt7(cs, CP_WAIT_MEM_WRITES, 0);
     tu_cs_emit_pkt7(cs, CP_WAIT_FOR_ME, 0);
  
-+   if (cmd->state.rp.oq_pending_wfi) {
-+      tu_cs_emit_wfi(cs);
-+      if (CHIP >= A8XX) {
-+         tu_cs_emit_pkt7(cs, CP_BARRIER, 1);
-+         tu_cs_emit(cs, 1);
-+      }
-+      cmd->state.rp.oq_pending_wfi = false;
-+   }
++   tu_wait_pending_occlusion_queries(cmd, cs);
 +
     tu_cs_emit_pkt7(cs, CP_DRAW_PRED_ENABLE_GLOBAL, 1);
     tu_cs_emit(cs, 1);
  
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
-index 521ef52..e1c84cd 100644
+index 4fa98dd..1f6ae86 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.h
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.h
-@@ -323,6 +323,7 @@ struct tu_render_pass_state
+@@ -323,6 +323,10 @@ struct tu_render_pass_state
     bool has_prim_generated_query_in_rp;
     bool has_vtx_stats_query_in_rp;
     bool has_zpass_done_sample_count_write_in_rp;
++   /* An occlusion query ended in draw_cs without a wait yet. */
 +   bool oq_pending_wfi;
++   /* draw_epilogue_cs already waits for the results of the pass's queries. */
++   bool oq_epilogue_waited;
     bool disable_gmem;
     bool sysmem_single_prim_mode;
     bool lrz_disable_for_next_rp;
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index acb2277..777eff7 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3169,6 +3169,10 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+                          ROUND_DOWN_TO(physical_device->va_size, os_page_size));
+    }
+ 
++   device->batch_occlusion_waits =
++      physical_device->info->props.has_event_write_sample_count &&
++      debug_get_num_option("TU_OQ_WFI", 0) == 2;
++
+    if (TU_DEBUG(BOS))
+       device->bo_sizes = _mesa_hash_table_create(NULL, _mesa_hash_string, _mesa_key_string_equal);
+ 
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index 697cfde..0d6e324 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -349,6 +349,11 @@ struct tu_device
+ 
+    uint32_t implicit_sync_bo_count;
+ 
++   /* TU_OQ_WFI=2: wait for occlusion query results once per render pass, and
++    * write availability from the CP. See emit_end_occlusion_query().
++    */
++   bool batch_occlusion_waits;
++
+    /* Pipelines and shaders share read-only BOs to reduce submission overhead. */
+    struct tu_suballoc_pool pipeline_suballoc;
+ 
 diff --git a/src/freedreno/vulkan/tu_query_pool.cc b/src/freedreno/vulkan/tu_query_pool.cc
-index a982a57..5b63964 100644
+index a982a57..89fd2a2 100644
 --- a/src/freedreno/vulkan/tu_query_pool.cc
 +++ b/src/freedreno/vulkan/tu_query_pool.cc
 @@ -12,6 +12,7 @@
@@ -76,31 +139,27 @@ index a982a57..5b63964 100644
  #include "vk_acceleration_structure.h"
  #include "vk_util.h"
  
-@@ -874,6 +875,33 @@ emit_copy_query_pool_results(struct tu_cmd_buffer *cmdbuf,
+@@ -874,6 +875,29 @@ emit_copy_query_pool_results(struct tu_cmd_buffer *cmdbuf,
     /* Flush cache for the buffer to copy to. */
     tu_emit_cache_flush<CHIP>(cmdbuf);
  
++   /* When the CP itself writes occlusion query availability, every query ended
++    * before this command is available by the time the CP gets here (all queues
++    * share one ring), so a waiting copy has nothing left to poll. A partial
++    * copy never looks at availability.
++    */
++   const bool cp_writes_available =
++      cmdbuf->device->batch_occlusion_waits ||
++      !cmdbuf->device->physical_device->info->props.has_event_write_sample_count;
 +   if (pool->vk.query_type == VK_QUERY_TYPE_OCCLUSION &&
-+       !(flags & (VK_QUERY_RESULT_64_BIT |
-+                  VK_QUERY_RESULT_WITH_AVAILABILITY_BIT |
-+                  VK_QUERY_RESULT_WAIT_BIT)) &&
-+       (flags & VK_QUERY_RESULT_PARTIAL_BIT) &&
-+       stride == sizeof(uint32_t) &&
-+       queryCount > 1) {
-+      const uint32_t max_chunk = 512;
-+      uint64_t dst_iova = vk_buffer_address(&buffer->vk, dstOffset);
-+      for (uint32_t base = 0; base < queryCount; base += max_chunk) {
-+         uint32_t chunk = MIN2(queryCount - base, max_chunk);
-+         tu_cs_reserve(cs, chunk * 6);
-+         for (uint32_t j = 0; j < chunk; j++) {
-+            uint32_t i = base + j;
-+            uint32_t query = firstQuery + i;
-+            uint64_t result_iova = occlusion_query_iova(pool, query, result);
-+            tu_cs_emit_pkt7(cs, CP_MEM_TO_MEM, 5);
-+            tu_cs_emit(cs, 0);
-+            tu_cs_emit_qw(cs, dst_iova + (uint64_t)i * sizeof(uint32_t));
-+            tu_cs_emit_qw(cs, result_iova);
-+         }
++       !(flags & (VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT)) &&
++       ((flags & VK_QUERY_RESULT_WAIT_BIT) ? cp_writes_available
++                                           : !!(flags & VK_QUERY_RESULT_PARTIAL_BIT))) {
++      const uint64_t dst_iova = vk_buffer_address(&buffer->vk, dstOffset);
++      for (uint32_t i = 0; i < queryCount; i++) {
++         copy_query_value_gpu(cmdbuf, cs,
++                              occlusion_query_iova(pool, firstQuery + i, result),
++                              dst_iova + i * stride, 0, flags);
 +      }
 +      tu_flush_for_access<CHIP>(cmdbuf->device, &cmdbuf->state.cache,
 +                                TU_ACCESS_CP_WRITE, TU_ACCESS_NONE);
@@ -110,19 +169,37 @@ index a982a57..5b63964 100644
     for (uint32_t i = 0; i < queryCount; i++) {
        uint32_t query = firstQuery + i;
        uint64_t available_iova = query_available_iova(pool, query);
-@@ -1573,7 +1596,14 @@ emit_occlusion_query_pause(struct tu_cmd_buffer *cmdbuf,
+@@ -1573,7 +1597,11 @@ emit_occlusion_query_pause(struct tu_cmd_buffer *cmdbuf,
                                         .write_accum_sample_count_diff = true).value);
        tu_cs_emit_qw(cs, begin_iova);
  
 -      emit_counter_barrier<CHIP>(cs);
-+      static int oq_wfi_mode = -1;
-+      if (oq_wfi_mode == -1)
-+         oq_wfi_mode = debug_get_num_option("TU_OQ_WFI", 0);
-+
-+      if (oq_wfi_mode == 2 && cmdbuf->state.pass && !cmdbuf->state.predication_active)
++      if (cmdbuf->device->batch_occlusion_waits && cmdbuf->state.pass &&
++          !cmdbuf->state.predication_active)
 +         cmdbuf->state.rp.oq_pending_wfi = true;
 +      else
 +         emit_counter_barrier<CHIP>(cs);
     }
  }
  
+@@ -1608,7 +1636,19 @@ emit_end_occlusion_query(struct tu_cmd_buffer *cmdbuf,
+       cmdbuf->state.outside_occlusion_query_pool = NULL;
+    }
+ 
+-   if (cmdbuf->device->physical_device->info->props.has_event_write_sample_count) {
++   if (cmdbuf->device->batch_occlusion_waits) {
++      /* One wait covers every query of the pass: the epilogue runs after all
++       * of its draws. The CP can then write availability itself, in order
++       * with later commands, instead of one RB_DONE_TS event per query.
++       */
++      if (!cmdbuf->state.pass || !cmdbuf->state.rp.oq_epilogue_waited) {
++         tu7_wait_for_rb_done(cs, CP_SET_THREAD_BR, true);
++         cmdbuf->state.rp.oq_epilogue_waited = cmdbuf->state.pass != NULL;
++      }
++      tu_cs_emit_pkt7(cs, CP_MEM_WRITE, 4);
++      tu_cs_emit_qw(cs, query_available_iova(pool, query));
++      tu_cs_emit_qw(cs, 0x1);
++   } else if (cmdbuf->device->physical_device->info->props.has_event_write_sample_count) {
+       /* ZPASS_DONE with write_accum_sample_count_diff accumulates the result asynchronously,
+        * and WFI/WFM/WAIT_FOR_MEM_WRITES don't waits for that write to land.
+        * Thus write availability through RB_DONE_TS which is guaranteed to be correctly ordered.

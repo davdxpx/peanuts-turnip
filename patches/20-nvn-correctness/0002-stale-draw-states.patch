@@ -1,0 +1,77 @@
+Subject: tu: re-emit a draw state the previous pipeline held statically
+SPDX-License-Identifier: GPL-3.0-only
+
+When a pipeline leaves a draw state to dynamic state that the previous one had
+baked in, the slot kept the old group until the application changed the value.
+A blend constant set once by the application was lost that way. Re-emit exactly
+the slots that leave static control.
+
+Found by Brian Degenhardt (ARMSX2 Turnip, MIT), whose fix marks the whole
+dynamic state dirty instead.
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 16bc6c1..43d4337 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -5961,6 +5961,9 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
+          tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DYNAMIC + i, pipeline->dynamic_state[i]);
+    }
+ 
++   cmd->state.stale_draw_states =
++      (cmd->state.stale_draw_states | cmd->state.pipeline_draw_states) &
++      ~set_state_mask;
+    cmd->state.pipeline_draw_states = set_state_mask;
+    u_foreach_bit(i, set_state_mask)
+       cmd->state.dynamic_state[i] = pipeline->dynamic_state[i];
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 1f6ae86..4c2bb89 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -643,6 +643,11 @@ struct tu_cmd_state
+ 
+    bool pipeline_blend_lrz, pipeline_bandwidth, pipeline_disable_fs;
+    uint32_t pipeline_draw_states;
++   /* Draw states the previous pipelines held statically and the bound one
++    * leaves to dynamic state. The runtime only marks changed values dirty, so
++    * without this the slot would keep the old pipeline's group.
++    */
++   uint32_t stale_draw_states;
+ 
+    /* VK_QUERY_PIPELINE_STATISTIC_CLIPPING_INVOCATIONS_BIT and
+     * VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT are allowed to run simultaniously,
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index d04db5f..dff5c62 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -4267,7 +4267,8 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
+    emit_draw_state(&cmd->vk.dynamic_graphics_state, tu_##name##_state,        \
+                    ARRAY_SIZE(tu_##name##_state))
+ #define DRAW_STATE_COND(name, id, extra_cond, ...)                            \
+-   if ((EMIT_STATE(name) || (extra_cond)) &&                                  \
++   if ((EMIT_STATE(name) || (extra_cond) ||                                   \
++        (cmd->state.stale_draw_states & (1u << id))) &&                       \
+        !(cmd->state.pipeline_draw_states & (1u << id))) {                     \
+       unsigned size = tu6_##name##_size<CHIP>(cmd->device, __VA_ARGS__);      \
+       if (size > 0) {                                                         \
+@@ -4281,9 +4282,9 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
+       dirty_draw_states |= (1u << id);                                        \
+    }
+ #define DRAW_STATE_FDM(name, id, ...)                                         \
+-   if ((EMIT_STATE(name) || (cmd->state.dirty &                               \
+-                             (TU_CMD_DIRTY_FDM |                              \
+-                              TU_CMD_DIRTY_PER_VIEW_VIEWPORT))) &&            \
++   if ((EMIT_STATE(name) || (cmd->state.stale_draw_states & (1u << id)) ||    \
++        (cmd->state.dirty & (TU_CMD_DIRTY_FDM |                               \
++                             TU_CMD_DIRTY_PER_VIEW_VIEWPORT))) &&             \
+        !(cmd->state.pipeline_draw_states & (1u << id))) {                     \
+       if (cmd->state.has_fdm || cmd->state.per_layer_viewport) {              \
+          tu_cs_set_writeable(&cmd->sub_cs, true);                             \
+@@ -4435,6 +4436,7 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
+ #undef DRAW_STATE_COND
+ #undef EMIT_STATE
+ 
++   cmd->state.stale_draw_states = 0;
+    return dirty_draw_states;
+ }
+ TU_GENX(tu_emit_draw_state);

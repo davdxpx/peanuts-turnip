@@ -1,0 +1,104 @@
+Subject: tu/cs: give an oversized BO back
+SPDX-License-Identifier: GPL-3.0-only
+
+A command stream keeps its last and largest BO on reset, so one huge recording
+pinned that memory for the life of the command buffer. Free a BO of 256 KiB or
+more after 16 recordings in a row that used less than an eighth of it.
+
+Idea and limits from Asterwake and Evenwake (GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_cs.cc b/src/freedreno/vulkan/tu_cs.cc
+index d0a95bd..8e05954 100644
+--- a/src/freedreno/vulkan/tu_cs.cc
++++ b/src/freedreno/vulkan/tu_cs.cc
+@@ -36,6 +36,7 @@ tu_cs_init(struct tu_cs *cs,
+    cs->device = device;
+    cs->mode = mode;
+    cs->next_bo_size = initial_size;
++   cs->initial_bo_size = initial_size;
+    cs->name = name;
+ }
+ 
+@@ -587,6 +588,39 @@ tu_cs_reserve_space(struct tu_cs *cs, uint32_t reserved_size)
+    return VK_SUCCESS;
+ }
+ 
++/* A reset keeps the last and largest BO, and next_bo_size only ever grows, so
++ * one huge recording (a level load) would pin its BO for the life of the
++ * command buffer. Give a BO of 256 KiB or more back once 16 recordings in a
++ * row each used less than an eighth of it. The run of 16 keeps streams whose
++ * size changes from frame to frame from allocating again and again.
++ */
++static bool
++tu_cs_trim_on_reset(struct tu_cs *cs)
++{
++   if (!cs->read_only.bo_count || cs->refcount_bo)
++      return false;
++
++   const struct tu_bo *last = cs->read_only.bos[cs->read_only.bo_count - 1];
++   const uint64_t kept = last->size / sizeof(uint32_t);
++   const uint32_t *map = static_cast<const uint32_t *>(last->map);
++
++   /* Several BOs, or a stream position outside of the kept one, mean that the
++    * recording was not small.
++    */
++   if (kept < 64 * 1024 || cs->read_only.bo_count > 1 || cs->cur < map ||
++       cs->cur >= map + kept / 8) {
++      cs->oversized_resets = 0;
++      return false;
++   }
++
++   if (++cs->oversized_resets < 16)
++      return false;
++
++   cs->oversized_resets = 0;
++   cs->next_bo_size = cs->initial_bo_size;
++   return true;
++}
++
+ /**
+  * Reset a command stream to its initial state.  This discards all comand
+  * packets in \a cs, but does not necessarily release all resources.
+@@ -603,7 +637,11 @@ tu_cs_reset(struct tu_cs *cs)
+       return;
+    }
+ 
+-   for (uint32_t i = 0; i + 1 < cs->read_only.bo_count; ++i) {
++   assert(!cs->writeable);
++
++   const bool trim = tu_cs_trim_on_reset(cs);
++
++   for (uint32_t i = 0; i + !trim < cs->read_only.bo_count; ++i) {
+       TU_RMV(resource_destroy, cs->device, cs->read_only.bos[i]);
+       tu_bo_finish(cs->device, cs->read_only.bos[i]);
+    }
+@@ -613,9 +651,11 @@ tu_cs_reset(struct tu_cs *cs)
+       tu_bo_finish(cs->device, cs->read_write.bos[i]);
+    }
+ 
+-   assert(!cs->writeable);
+-
+-   if (cs->read_only.bo_count) {
++   if (trim) {
++      /* As after tu_cs_init(): the next reserve adds a BO. */
++      cs->read_only.bo_count = 0;
++      cs->start = cs->cur = cs->reserved_end = cs->end = NULL;
++   } else if (cs->read_only.bo_count) {
+       cs->read_only.bos[0] = cs->read_only.bos[cs->read_only.bo_count - 1];
+       cs->read_only.bo_count = 1;
+ 
+diff --git a/src/freedreno/vulkan/tu_cs.h b/src/freedreno/vulkan/tu_cs.h
+index a0bd60d..7dd419e 100644
+--- a/src/freedreno/vulkan/tu_cs.h
++++ b/src/freedreno/vulkan/tu_cs.h
+@@ -118,6 +118,9 @@ struct tu_cs
+    /* Whether entries of this CS may be submitted to the kernel as IB1s. */
+    bool ib1;
+    uint32_t next_bo_size;
++   uint32_t initial_bo_size;
++   /* Resets in a row that found the kept BO far too large, see tu_cs_reset(). */
++   uint32_t oversized_resets;
+    VkResult status;
+ 
+    struct tu_cs_entry *entries;

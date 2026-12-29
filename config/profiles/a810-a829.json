@@ -3,7 +3,7 @@
   "profile": "a810-a829",
   "generation": "a8xx",
   "displayName": "Adreno 810 / 812 / 825 / 829 (Small-GMEM Gen8)",
-  "chipIds": ["0x08010000", "0x08010200", "0x08020500", "0x08020900"],
+  "chipIds": ["0x44010000", "0x44010200", "0x44030000", "0x44030a20"],
   "chips": ["810", "812", "825", "829"],
   "minApi": 34,
   "recommendedTargets": ["a8xx-gen8", "universal"],

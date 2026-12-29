@@ -8,7 +8,7 @@ invalidates stale pipeline/shader caches automatically.
 
 ---
 diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
-index efc0ff0..553292e 100644
+index 373553d..58709e4 100644
 --- a/src/freedreno/vulkan/tu_device.cc
 +++ b/src/freedreno/vulkan/tu_device.cc
 @@ -9,8 +9,8 @@

@@ -3,10 +3,7 @@
   "profile": "a830-a840",
   "generation": "a8xx",
   "displayName": "Adreno 830 / 831 / 840 / 845 / 850 (Flagship Gen8)",
-  "chipIds": [
-    "0x08030000", "0x08030001", "0x08030100",
-    "0x08040000", "0x08040500", "0x08050000"
-  ],
+  "chipIds": ["0x44050001", "0x44050000", "0x44050100", "0x44050a31", "0x44041430", "0x44051431"],
   "chips": ["830", "830v1", "831", "840", "845", "850"],
   "minApi": 34,
   "recommendedTargets": ["a8xx-gen8", "universal"],
@@ -32,8 +29,8 @@
   },
   "notes": [
     "Covers Snapdragon 8 Elite (A830/A830v1/A831), 8 Elite Gen 5 (A840), and A845/A850 variants on Android 14+ (API 34+).",
-    "Track LRZ end-of-pass control reset (patches/lrz/0001) to prevent large fast-clear hangs on Gen8.",
-    "Track A845/A850 cat4 repeat, tex-query 16-bit dst, mova/dpacc delay, linear compute subgroup, and draw-param fixes.",
+    "The LRZ control is reset after every pass (10-chip-support/0005-a8xx-lrz-reset.patch) to prevent hangs with large fast clears.",
+    "A845/A850 shader core workarounds are in 10-chip-support/0004-a845-a850-support.patch. Draw parameters of indirect draws are still open.",
     "Never enable A8xx swapchain UBWC bit 0x10000000 or SVE/SVE2 compiler flags."
   ]
 }

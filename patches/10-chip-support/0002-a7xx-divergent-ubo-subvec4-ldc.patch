@@ -1,13 +1,20 @@
-Subject: ir3/a7xx: split divergent multi-component fragment LDC loads
+Subject: ir3/a7xx: widen divergent partial UBO loads in fragment shaders
 SPDX-License-Identifier: GPL-3.0-only
 
-Split divergent multi-component ldc loads into scalar ldc instructions in
-A7xx fragment shaders to avoid divergent vector LDC corruption. Enabled
-by default on A7xx FS; disable with TU_UBO_SUBVEC4_LDC=0.
+A7xx returns wrong data for divergent indirect loads of less than a vec4 in
+fragment shaders. It shows as 8 pixel high steps along edges, for example on
+hair in Pokemon Scarlet and Violet on an Adreno 730. Load the whole vec4 and
+pick the components: still one ldc instruction. TU_UBO_SUBVEC4_LDC=0 turns it
+off.
+
+The first version of this patch split the load into one ldc per component,
+which cost up to four loads and kept the partial loads that go wrong.
+
+Idea and condition from quickfid/Drivers (GPL-3.0).
 
 ---
 diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
-index d39e355..62f9210 100644
+index d39e355..e765835 100644
 --- a/src/freedreno/ir3/ir3_compiler_nir.c
 +++ b/src/freedreno/ir3/ir3_compiler_nir.c
 @@ -8,6 +8,7 @@
@@ -18,36 +25,47 @@ index d39e355..62f9210 100644
  #include "util/u_math.h"
  #include "util/u_memory.h"
  #include "util/u_string.h"
-@@ -1207,6 +1208,32 @@ emit_intrinsic_load_ubo_ldc(struct ir3_context *ctx, nir_intrinsic_instr *intr,
+@@ -1190,6 +1191,8 @@ emit_alu(struct ir3_context *ctx, nir_alu_instr *alu)
+    ir3_put_def(ctx, &alu->def);
+ }
+ 
++DEBUG_GET_ONCE_BOOL_OPTION(ubo_subvec4_ldc, "TU_UBO_SUBVEC4_LDC", true)
++
+ static void
+ emit_intrinsic_load_ubo_ldc(struct ir3_context *ctx, nir_intrinsic_instr *intr,
+                             struct ir3_instruction **dst)
+@@ -1207,10 +1210,22 @@ emit_intrinsic_load_ubo_ldc(struct ir3_context *ctx, nir_intrinsic_instr *intr,
        ir3_get_src_shared(ctx, &intr->src[1], use_shared)[0];
     struct ir3_instruction *idx =
        ir3_get_src_shared(ctx, &intr->src[0], use_shared)[0];
 +
-+   static int subvec4_ldc = -1;
-+   if (subvec4_ldc == -1)
-+      subvec4_ldc = debug_get_bool_option("TU_UBO_SUBVEC4_LDC", true);
-+
-+   if (subvec4_ldc && ctx->compiler->gen == 7 &&
-+       ctx->so->type == MESA_SHADER_FRAGMENT &&
-+       intr->def.divergent && ncomp > 1) {
-+      unsigned base_comp = nir_intrinsic_component(intr);
-+      for (unsigned c = 0; c < ncomp; c++) {
-+         struct ir3_instruction *ldc = ir3_LDC(b, idx, 0, offset, 0);
-+         ldc->dsts[0]->wrmask = MASK(1);
-+         ldc->cat6.iim_val = 1;
-+         ldc->cat6.d = base_comp + c;
-+         ldc->cat6.type = utype_def(&intr->def);
-+
-+         ir3_handle_bindless_cat6(ldc, intr->src[0]);
-+         if (ldc->flags & IR3_INSTR_B)
-+            ctx->so->bindless_ubo = true;
-+         ir3_handle_nonuniform(ldc, intr);
-+
-+         ir3_split_dest(b, &dst[c], ldc, 0, 1);
-+      }
-+      return;
-+   }
++   /* A7xx returns wrong data for divergent indirect loads of less than a vec4
++    * in fragment shaders, seen as 8 pixel high steps along edges. Load the
++    * whole vec4 and pick the components.
++    */
++   unsigned comp = nir_intrinsic_component(intr);
++   bool widen = ctx->compiler->gen == 7 &&
++                ctx->so->type == MESA_SHADER_FRAGMENT && !use_shared &&
++                !nir_src_is_const(intr->src[1]) && intr->def.bit_size == 32 &&
++                ncomp < 4 && comp + ncomp <= 4 &&
++                debug_get_option_ubo_subvec4_ldc();
 +
     struct ir3_instruction *ldc = ir3_LDC(b, idx, 0, offset, 0);
-    ldc->dsts[0]->wrmask = MASK(ncomp);
-    ldc->cat6.iim_val = ncomp;
+-   ldc->dsts[0]->wrmask = MASK(ncomp);
+-   ldc->cat6.iim_val = ncomp;
+-   ldc->cat6.d = nir_intrinsic_component(intr);
++   ldc->dsts[0]->wrmask = widen ? MASK(4) : MASK(ncomp);
++   ldc->cat6.iim_val = widen ? 4 : ncomp;
++   ldc->cat6.d = widen ? 0 : comp;
+    ldc->cat6.type = utype_def(&intr->def);
+ 
+    ir3_handle_bindless_cat6(ldc, intr->src[0]);
+@@ -1223,7 +1238,7 @@ emit_intrinsic_load_ubo_ldc(struct ir3_context *ctx, nir_intrinsic_instr *intr,
+       ldc->flags |= IR3_INSTR_U;
+    }
+ 
+-   ir3_split_dest(b, dst, ldc, 0, ncomp);
++   ir3_split_dest(b, dst, ldc, widen ? comp : 0, ncomp);
+ }
+ 
+ static void

@@ -1,0 +1,26 @@
+Subject: tu/lrz: reset the LRZ control after the end of pass flush on a8xx
+SPDX-License-Identifier: GPL-3.0-only
+
+Leaving LRZ enabled after the flush hangs a8xx with large fast-cleared LRZ
+buffers. The Gallium driver resets it the same way in fd6_lrz_inv().
+
+Found by Gustash (quickfid/Drivers, GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index 1ed34c9..80527ca 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -930,6 +930,12 @@ tu_lrz_tiling_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    } else {
+       tu_emit_event_write<CHIP>(cmd, cs, FD_LRZ_FLUSH);
+    }
++
++   /* Same reset as fd6_lrz_inv(). Leaving LRZ enabled past the flush hangs
++    * a8xx with large fast-cleared LRZ buffers.
++    */
++   if (CHIP >= A8XX)
++      tu6_write_lrz_cntl<CHIP>(cmd, cs, {});
+ }
+ TU_GENX(tu_lrz_tiling_end);
+ 

@@ -8,10 +8,10 @@ allocations and chained IB overhead.
 
 ---
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index febf0fa..2f1a8a3 100644
+index 1c3d00e..822c927 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
-@@ -4454,11 +4454,11 @@ tu_create_cmd_buffer(struct vk_command_pool *pool,
+@@ -4472,11 +4472,11 @@ tu_create_cmd_buffer(struct vk_command_pool *pool,
        }
     }
  

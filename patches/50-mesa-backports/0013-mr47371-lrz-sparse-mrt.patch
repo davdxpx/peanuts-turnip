@@ -1,0 +1,23 @@
+Subject: tu/lrz: keep LRZ writes with unused color attachment slots
+SPDX-License-Identifier: MIT
+
+A pass with VK_ATTACHMENT_UNUSED slots lost LRZ writes although every real
+attachment was written.
+
+Backport from Mesa (open merge request !47371, commits c203f35eef0).
+Author: utzcoz <utzcoz@outlook.com>
+
+---
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 3ddada1..d04db5f 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -3279,7 +3279,7 @@ tu6_calc_blend_lrz(const struct vk_color_blend_state *cb,
+    if (written_color_attachments == 0)
+       return TU_LRZ_BLEND_ALL_COLOR_WRITES_SKIPPED;
+ 
+-   if (written_color_attachments < cb->attachment_count)
++   if (written_color_attachments < total_color_attachments)
+       return TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE;
+ 
+    for (unsigned i = 0; i < cb->attachment_count; i++) {

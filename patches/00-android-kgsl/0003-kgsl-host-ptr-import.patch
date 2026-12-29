@@ -8,7 +8,7 @@ host pointers are not unmapped by kgsl_bo_finish.
 
 ---
 diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
-index d735338..7445c06 100644
+index d735338..ec2f2e2 100644
 --- a/src/freedreno/vulkan/tu_device.cc
 +++ b/src/freedreno/vulkan/tu_device.cc
 @@ -348,6 +348,9 @@ get_device_extensions(const struct tu_physical_device *device,
@@ -144,10 +144,10 @@ index 99049cb..26debc3 100644
  tu_bo_export_dmabuf(struct tu_device *dev, struct tu_bo *bo);
  
 diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
-index dcd675a..25243a7 100644
+index d765c12..21bbc6f 100644
 --- a/src/freedreno/vulkan/tu_knl_kgsl.cc
 +++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
-@@ -503,13 +503,79 @@ kgsl_bo_export_dmabuf(struct tu_device *dev, struct tu_bo *bo)
+@@ -508,13 +508,79 @@ kgsl_bo_init_dmabuf(struct tu_device *dev,
  static int
  kgsl_bo_export_dmabuf(struct tu_device *dev, struct tu_bo *bo)
  {
@@ -227,7 +227,7 @@ index dcd675a..25243a7 100644
     void *map = MAP_FAILED;
     if (bo->shared_fd == -1) {
        uint64_t offset = bo->gem_handle << 12;
-@@ -547,7 +610,7 @@ kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
+@@ -552,7 +618,7 @@ kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
     tu_debug_bos_del(dev, bo);
     tu_dump_bo_del(dev, bo);
  
@@ -236,7 +236,7 @@ index dcd675a..25243a7 100644
        TU_RMV(bo_unmap, dev, bo);
        munmap(bo->map, bo->size);
     }
-@@ -2075,6 +2138,7 @@ static const struct tu_knl kgsl_knl_funcs = {
+@@ -2162,6 +2228,7 @@ static const struct tu_knl kgsl_knl_funcs = {
        .submitqueue_close = kgsl_submitqueue_close,
        .bo_init = kgsl_bo_init,
        .bo_init_dmabuf = kgsl_bo_init_dmabuf,

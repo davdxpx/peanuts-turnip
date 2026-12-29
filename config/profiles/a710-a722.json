@@ -3,13 +3,13 @@
   "profile": "a710-a722",
   "generation": "a7xx",
   "displayName": "Adreno 710 / 720 / 722 (Small-GMEM A7xx)",
-  "chipIds": ["0x07010000", "0x07020000", "0x07020200"],
+  "chipIds": ["0x07010000", "0x43020000", "0x43020100"],
   "chips": ["710", "720", "722"],
   "minApi": 31,
-  "recommendedTargets": ["a7xx-opt", "universal"],
+  "recommendedTargets": ["universal", "a7xx-opt"],
   "env": {
     "FD_DEV_FEATURES": "",
-    "TU_DEBUG": "noconform,sysmem",
+    "TU_DEBUG": "noconform",
     "IR3_OPT_MAX_ITERS": "10",
     "TU_OQ_WFI": "0",
     "TU_UBO_SUBVEC4_LDC": "1"
@@ -20,9 +20,9 @@
     "disallowedMesaCommits": ["c5ef4bdfab"]
   },
   "notes": [
-    "Covers Snapdragon 6 Gen 1 / 7s Gen 2 / 6 Gen 3 (A710), 7 Gen 3 (A720), and 7 Gen 4 / Q7790 (A722).",
-    "Defaults to sysmem (disable_gmem=true) to avoid GMEM flicker and tile-binning stalls.",
-    "Override per game with TU_DEBUG=noconform,gmem if testing tile rendering on a specific title.",
+    "Covers Snapdragon 6 Gen 1 / 7s Gen 2 (A710), 7 Gen 3 (A720), and 7 Gen 4 / Q7790 (A722).",
+    "A710 phones have ARMv8.2 cores: only the universal build runs there.",
+    "The autotuner picks GMEM or sysmem. Force one per game with TU_DEBUG=noconform,gmem or noconform,sysmem.",
     "A710/A720/A722 parts lack full A7xx gen1 early_preamble/scalar_predicates stability; keep quirk guards active.",
     "Do not use Mesa commit c5ef4bdfab."
   ]

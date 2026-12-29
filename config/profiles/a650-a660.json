@@ -3,9 +3,7 @@
   "profile": "a650-a660",
   "generation": "a6xx",
   "displayName": "Adreno 650-690 (SD 865 / 870 / 888 / 8cx Gen 3 Class)",
-  "chipIds": [
-    "0x06050000", "0x06060000", "0x06080000", "0x06090000"
-  ],
+  "chipIds": ["0x06050002", "0x06060001", "0x06080001", "0x06090000"],
   "chips": ["650", "660", "680", "690"],
   "minApi": 31,
   "recommendedTargets": ["a6xx-opt", "universal"],

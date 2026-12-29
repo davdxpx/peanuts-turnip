@@ -41,11 +41,11 @@
       "notes": "Backed by meta.json supportsHostPtrImport: true. Default enabled; disable with TU_HOST_PTR_IMPORT=0."
     },
     "oqBatchWfi": {
-      "description": "Batches occlusion-query counter barriers inside render passes until pass end or predication and fast-paths contiguous 32-bit partial copies.",
+      "description": "Waits for occlusion query results once per render pass and copies 32-bit results with one packet per query, also with VK_QUERY_RESULT_WAIT_BIT.",
       "runtimeEnv": "TU_OQ_WFI",
       "consumerKnob": "supportsQueryWaitSkip",
       "introducedIn": "pn1",
-      "notes": "Backed by meta.json supportsQueryWaitSkip: true. Default TU_OQ_WFI=0; mode 2 defers per-query WFI barriers."
+      "notes": "Backed by meta.json supportsQueryWaitSkip: true. Default TU_OQ_WFI=0; mode 2 batches the waits."
     },
     "envCacheUuid": {
       "description": "Mixes shader-affecting runtime env toggles (such as FD_DEV_FEATURES and TU_UBO_SUBVEC4_LDC) into tu_device_get_cache_uuid().",
@@ -97,18 +97,18 @@
       "notes": "Active on universal, a6xx-opt, a7xx-opt, and a7xx-pgo series; excluded from a8xx-gen8."
     },
     "a7xxSubvec4UboLdc": {
-      "description": "Splits divergent multi-component fragment-shader UBO LDC loads into scalar LDC instructions on Adreno 7xx.",
+      "description": "Widens divergent fragment-shader UBO loads of less than a vec4 to one vec4 load on Adreno 7xx.",
       "runtimeEnv": "TU_UBO_SUBVEC4_LDC",
       "consumerKnob": null,
       "introducedIn": "pn1",
       "notes": "Default enabled on A7xx FS; disable with TU_UBO_SUBVEC4_LDC=0. Excluded from a8xx-gen8."
     },
     "smallGmemSysmem": {
-      "description": "Defaults compact-GMEM Adreno parts (A710, A720, A722, A810, A812, A829) to sysmem rendering unless TU_DEBUG=gmem is set.",
+      "description": "Defaults Adreno 810, 812 and 829 to sysmem rendering unless TU_DEBUG=gmem is set.",
       "runtimeEnv": "TU_DEBUG",
       "consumerKnob": null,
       "introducedIn": "pn1",
-      "notes": "Avoids tile-binning stalls and GMEM flicker on small-GMEM silicon."
+      "notes": "A710, A720 and A722 left the list in pn4: Mesa fixed their stale tiles."
     }
   },
   "targets": {
