@@ -4,7 +4,7 @@ This document catalogs the active patch stack in `peanuts-turnip` alongside
 verified Turnip driver issues and candidate upstream Mesa merge requests found
 across the Android Adreno community.
 
-## Active Patch Stack (`pn2`)
+## Active Patch Stack (`pn3`)
 
 Patches are organized into ordered directories under `patches/`:
 
@@ -27,6 +27,18 @@ Patches are organized into ordered directories under `patches/`:
 - **`0005-kgsl-syncobj-merge-fastpath.patch`** - Adds a 0/1-wait fast-path in
   `kgsl_syncobj_merge()` to avoid temporary syncobj allocation on
   single-semaphore submits.
+- **`0006-kgsl-context-only-pwr-constraint.patch`** - Adds
+  `TU_PWR_CONSTRAINT_MODE` (`0`=off, `1`=context+per-submit,
+  `2`=context-only default) and tracks `kgsl_pwr_constraint` on
+  `struct tu_queue` so fallback contexts never submit with
+  `KGSL_CMDBATCH_PWR_CONSTRAINT`.
+- **`0007-kgsl-retired-ts-cache-and-atomic-wait.patch`** - Adds a lock-free
+  monotonic `kgsl_retired_ts[64]` cache (skipping redundant
+  `READTIMESTAMP_CTXTID` / `WAITTIMESTAMP_CTXTID` ioctls on hit) and makes
+  `kgsl_syncobj::state` accesses atomic across wait, merge, and foreach.
+- **`0008-kgsl-lmkd-heap-headroom.patch`** - Caches `/proc/meminfo`
+  `MemAvailable` for 100 ms with lock-free atomics and replaces the hardcoded
+  `0.9f` factor with `TU_LMKD_HEADROOM_PCT` (default `12`, clamped `0..50`).
 
 ### `10-chip-support/`
 
@@ -64,6 +76,14 @@ Patches are organized into ordered directories under `patches/`:
   `-Wl,--wrap=__llvm_write_binary_ids` stub returning `0`, working around the
   LLVM 19 `p_offset` vs `p_vaddr` crash after `patchelf --set-soname` shifts
   `PT_NOTE` into a trailing `PT_LOAD`.
+- **`0005-cache-uuid-env-keying.patch`** - Mixes `FD_DEV_FEATURES`,
+  `TU_UBO_SUBVEC4_LDC`, `TU_NOVS_PREAMBLE`, and `TU_PWR_CONSTRAINT_MODE` into
+  `tu_device_get_cache_uuid()` via BLAKE3 so env changes invalidate stale
+  pipeline caches automatically.
+- **`0006-autotune-hysteresis-and-throttle.patch`** - Adds
+  `TU_AUTOTUNE_STEADY_DIV` (default `8`) and `TU_AUTOTUNE_HYSTERESIS_PCT`
+  (default `5`) deadband throttling to `PROFILED` and `BANDWIDTH` modes, plus
+  atomic `locked` and `samples_seen` counters.
 
 ### `40-ir3-compiler/`
 

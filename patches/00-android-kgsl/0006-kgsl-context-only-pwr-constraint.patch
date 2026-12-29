@@ -1,0 +1,86 @@
+Subject: tu/kgsl: add TU_PWR_CONSTRAINT_MODE with context-only default
+SPDX-License-Identifier: GPL-3.0-only
+
+Add TU_PWR_CONSTRAINT_MODE (0=off, 1=context+per-submit, 2=context-only,
+default 2). Track whether the draw context accepted
+KGSL_CONTEXT_PWR_CONSTRAINT so fallback contexts never pass
+KGSL_CMDBATCH_PWR_CONSTRAINT when mode 1 is requested.
+
+---
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index 741f6c8..5ccd7af 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -47,24 +47,42 @@ safe_ioctl(int fd, unsigned long request, void *arg)
+    return ret;
+ }
+ 
++static uint32_t
++kgsl_pwr_constraint_mode(void)
++{
++   /* 0 = off, 1 = context + per-submit, 2 = context-only (default). */
++   static int mode = -1;
++   if (mode < 0) {
++      int64_t val = debug_get_num_option("TU_PWR_CONSTRAINT_MODE", 2);
++      if (val < 0 || val > 2)
++         val = 2;
++      mode = static_cast<int>(val);
++   }
++   return static_cast<uint32_t>(mode);
++}
++
+ static int
+ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
+ {
+    unsigned int base_flags = KGSL_CONTEXT_SAVE_GMEM |
+                              KGSL_CONTEXT_NO_GMEM_ALLOC |
+                              KGSL_CONTEXT_PREAMBLE;
++   uint32_t pwr_mode = kgsl_pwr_constraint_mode();
++   bool want_pwr = pwr_mode != 0;
+    struct kgsl_drawctxt_create req = {
+-      .flags = base_flags | KGSL_CONTEXT_PWR_CONSTRAINT,
++      .flags = base_flags | (want_pwr ? KGSL_CONTEXT_PWR_CONSTRAINT : 0),
+    };
+ 
+    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+-   if (ret) {
++   if (ret && want_pwr) {
++      want_pwr = false;
+       req.flags = base_flags;
+       ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+-      if (ret)
+-         return ret;
+    }
++   if (ret)
++      return ret;
+ 
++   queue->kgsl_pwr_constraint = want_pwr;
+    queue->msm_queue_id = req.drawctxt_id;
+ 
+    return 0;
+@@ -1811,8 +1829,12 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
+    }
+ 
+    if (submit->bind_cmds.size == 0) {
++      uint32_t cmd_flags = KGSL_CMDBATCH_SUBMIT_IB_LIST;
++      if (queue->kgsl_pwr_constraint && kgsl_pwr_constraint_mode() == 1)
++         cmd_flags |= KGSL_CMDBATCH_PWR_CONSTRAINT;
++
+       struct kgsl_gpu_command req = {
+-         .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST,
++         .flags = cmd_flags,
+          .cmdlist = reinterpret_cast<uintptr_t>(submit->commands.data),
+          .cmdsize = sizeof(struct kgsl_command_object),
+          .numcmds = util_dynarray_num_elements(&submit->commands,
+diff --git a/src/freedreno/vulkan/tu_queue.h b/src/freedreno/vulkan/tu_queue.h
+index 48f2ea9..ce014de 100644
+--- a/src/freedreno/vulkan/tu_queue.h
++++ b/src/freedreno/vulkan/tu_queue.h
+@@ -36,6 +36,7 @@ struct tu_queue
+    unsigned render_pass_idx;
+ 
+    int fence;           /* timestamp/fence of the last queue submission */
++   bool kgsl_pwr_constraint;
+ };
+ VK_DEFINE_HANDLE_CASTS(tu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)
+ 

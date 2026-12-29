@@ -1,0 +1,93 @@
+Subject: tu: cache /proc/meminfo reads and reserve TU_LMKD_HEADROOM_PCT budget
+SPDX-License-Identifier: GPL-3.0-only
+
+Cache os_get_available_system_memory() for 100 ms using lock-free
+atomics to avoid re-reading /proc/meminfo on every budget query, and
+reserve TU_LMKD_HEADROOM_PCT (default 12%, clamped to [0, 50]) instead
+of a fixed 10% headroom to reduce Android LMKD kills.
+
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index eba732b..efc0ff0 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -31,7 +31,10 @@
+ #include "util/disk_cache.h"
+ #include "util/driconf.h"
+ #include "util/hex.h"
++#include <atomic>
++
+ #include "util/os_misc.h"
++#include "util/os_time.h"
+ #include "util/u_atomic.h"
+ #include "util/u_debug.h"
+ #include "util/u_process.h"
+@@ -2188,20 +2191,59 @@ tu_get_system_heap_size(struct tu_physical_device *physical_device)
+    return available_ram;
+ }
+ 
++static bool
++tu_get_cached_available_memory(uint64_t *size)
++{
++   static constexpr uint64_t CACHE_TTL_NS = 100'000'000ull; /* 100 ms */
++   static std::atomic<uint64_t> cached_ts_ns{0};
++   static std::atomic<uint64_t> cached_bytes{0};
++
++   uint64_t now = os_time_get_nano();
++   uint64_t ts = cached_ts_ns.load(std::memory_order_acquire);
++   if (ts != 0 && now >= ts && (now - ts) < CACHE_TTL_NS) {
++      *size = cached_bytes.load(std::memory_order_relaxed);
++      return true;
++   }
++
++   uint64_t avail = 0;
++   if (!os_get_available_system_memory(&avail))
++      return false;
++
++   cached_bytes.store(avail, std::memory_order_relaxed);
++   cached_ts_ns.store(now ? now : 1, std::memory_order_release);
++   *size = avail;
++   return true;
++}
++
+ static inline VkDeviceSize
+ tu_get_budget_memory(struct tu_physical_device *physical_device, uint64_t heap_used)
+ {
+    uint64_t heap_size = physical_device->heap.size;
+ 
+-   /*
+-    * Let's not incite the app to starve the system: report at most 90% of
+-    * available system memory.
+-    */
+-   const float percent = 0.9f;
+-
+-   return vk_physical_device_heap_budget_from_system(&physical_device->vk,
+-                                                     percent, heap_size,
+-                                                     heap_used);
++   /* Reserve headroom for Android LMKD (default 12%, clamped to [0, 50]). */
++   static int headroom_pct = -1;
++   if (headroom_pct < 0) {
++      int64_t val = debug_get_num_option("TU_LMKD_HEADROOM_PCT", 12);
++      if (val < 0)
++         val = 0;
++      else if (val > 50)
++         val = 50;
++      headroom_pct = static_cast<int>(val);
++   }
++
++   uint64_t available_memory = 0;
++   if (!tu_get_cached_available_memory(&available_memory)) {
++      const void *log_objs[] = { (const void *)&physical_device->vk };
++      __vk_log(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
++               VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT,
++               1, log_objs, __FILE__, __LINE__,
++               "Failed to query available system memory");
++      return 0;
++   }
++
++   const float percent = static_cast<float>(100 - headroom_pct) / 100.0f;
++   return vk_physical_device_heap_budget(available_memory, percent,
++                                         heap_size, heap_used);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL

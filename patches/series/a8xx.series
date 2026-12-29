@@ -3,11 +3,16 @@
 00-android-kgsl/0003-kgsl-host-ptr-import.patch
 00-android-kgsl/0004-android-gralloc-ubwc-guard.patch
 00-android-kgsl/0005-kgsl-syncobj-merge-fastpath.patch
+00-android-kgsl/0006-kgsl-context-only-pwr-constraint.patch
+00-android-kgsl/0007-kgsl-retired-ts-cache-and-atomic-wait.patch
+00-android-kgsl/0008-kgsl-lmkd-heap-headroom.patch
 10-chip-support/0003-small-gmem-sysmem-default.patch
 20-nvn-correctness/0001-oq-batch-wfi-and-copy.patch
 30-perf-cpu-mem/0001-compute-state-dedup.patch
 30-perf-cpu-mem/0002-pcache-and-memory-trims.patch
 30-perf-cpu-mem/0003-cmd-cs-initial-sizing.patch
 30-perf-cpu-mem/0004-android-pgo-flush-helper.patch
+30-perf-cpu-mem/0005-cache-uuid-env-keying.patch
+30-perf-cpu-mem/0006-autotune-hysteresis-and-throttle.patch
 40-ir3-compiler/0001-ir3-fewer-registers-vs-cs.patch
 40-ir3-compiler/0002-ir3-opt-max-iters-and-novs.patch

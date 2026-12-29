@@ -2,7 +2,7 @@
 
 GPL-3.0-only, multi-generation Turnip (Mesa Freedreno Vulkan) build pipeline
 and AdrenoTools packager for Android Adreno 6xx, 7xx, and 8xx GPUs, tuned for
-Peanuts Native (`pn2` release line).
+Peanuts Native (`pn3` patch wave; `pn2` baseline verified on device).
 
 ## Targets
 
@@ -14,9 +14,17 @@ Peanuts Native (`pn2` release line).
 | `a7xx-pgo` | Adreno 7xx (725-753) | 31 | `-march=armv8.4-a+fp16+dotprod+i8mm -mtune=cortex-x3` | Full LTO / use (`a7xx-pgo`, `a7xx-pgo-novs`) | `patches/series/a7xx.series` |
 | `a8xx-gen8` | Adreno 8xx (810-850) | 34 | `-march=armv8.6-a+fp16+dotprod -mtune=cortex-x4` (no SVE/SVE2) | Full LTO / off | `patches/series/a8xx.series` |
 
-## Latest Local Build Line (`27.0.0-pn2`)
+## Latest Local Build Lines (`27.0.0-pn3` / `27.0.0-pn2`)
 
-- Tested on AYN Thor (Snapdragon 8 Gen 2 / Adreno 740) with Peanuts Native
+- **`27.0.0-pn3`** adds 5 minimal patches on Mesa `37685b9c3e`:
+  `TU_PWR_CONSTRAINT_MODE=2` context-only power constraints, lock-free
+  `kgsl_retired_ts[64]` cache with atomic `kgsl_syncobj` waits, 100 ms cached
+  `MemAvailable` with `TU_LMKD_HEADROOM_PCT` (default `12`), BLAKE3 env cache
+  UUID keying, and `TU_AUTOTUNE_STEADY_DIV`/`TU_AUTOTUNE_HYSTERESIS_PCT`
+  deadband throttling. All 4 targets (`a7xx-opt`, `a7xx-pgo`, `universal`,
+  `a8xx-gen8`) build cleanly and pass strict `verify/elf_audit.py`. Device A/B
+  measurements against `pn2` should be confirmed on Thor before release.
+- **`27.0.0-pn2`** tested on AYN Thor (Snapdragon 8 Gen 2 / Adreno 740) with Peanuts Native
   Core v2 `0.1.7` (`5f0ab5e113`) in *The Legend of Zelda: Ocarina of Time*
   remake (`720p-min`, Kokiri Forest): `a7xx-pgo` (trained on merged MK8D + OoT
   Adreno 740 traces, `7,789` functions) reached `28.1 fps`, `33.5/34.8 ms` GPU
@@ -27,7 +35,7 @@ Peanuts Native (`pn2` release line).
   (16 KB `PT_LOAD`, `DT_SONAME=vulkan.ad0xxx.so`, static `libc++`, no
   `libbacktrace.so`, no stray `__llvm_prf*` symbols).
 
-## Peanuts Native Integration (`pn2`)
+## Peanuts Native Integration (`pn3`)
 
 - Declares `supportsQueryWaitSkip: true` and `supportsHostPtrImport: true` in
   `meta.json` and `dist/manifest.json`.
@@ -51,7 +59,7 @@ See [`config/mesa.lock.json`](config/mesa.lock.json):
 ## Documentation
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) - Pipeline layout, build flow, and Peanuts Native contract.
-- [`docs/PATCHES.md`](docs/PATCHES.md) - Active `pn2` patch stack and ecosystem research / next-wave MRs.
+- [`docs/PATCHES.md`](docs/PATCHES.md) - Active `pn3` patch stack and ecosystem research / next-wave MRs.
 - [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) - Target selection, device profiles, and Peanuts Native matrix.
 - [`docs/PGO.md`](docs/PGO.md) - `a7xx-pgo` trace collection, merging, rebuild, and A/B validation.
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) - Known A6xx/A7xx/A8xx issues, env overrides, and fixes.

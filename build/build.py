@@ -29,7 +29,7 @@ PACKAGE_SCRIPT = REPO_ROOT / "build" / "package.py"
 AUDIT_SCRIPT = REPO_ROOT / "verify" / "elf_audit.py"
 
 FORBIDDEN_FLAGS = ("-ffast-math", "-msve", "-msve2", "+sve", "+sve2")
-DEFAULT_DRIVER_VERSION = "27.0.0-pn2"
+DEFAULT_DRIVER_VERSION = "27.0.0-pn3"
 DEFAULT_LLVM_PROFILE_FILE = "/sdcard/Android/data/dev.peanuts.android.test/files/pgo/turnip-%p.profraw"
 
 TARGET_ALIASES = {

@@ -1,0 +1,192 @@
+Subject: tu/autotune: add steady-state sampling throttle and hysteresis deadband
+SPDX-License-Identifier: GPL-3.0-only
+
+Throttle steady-state autotune sampling (TU_AUTOTUNE_STEADY_DIV,
+default 8; 0/1 disables) once a render pass has settled in BANDWIDTH or
+PROFILED mode (skipping completely once locked), and add a hysteresis
+deadband (TU_AUTOTUNE_HYSTERESIS_PCT, default 5) to stop borderline
+render passes from ping-ponging between GMEM and SYSMEM. Also guard
+min_avg against division by zero and make locked/settled atomic.
+
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index ce8927f..c1654dc 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1033,6 +1033,7 @@ struct tu_autotune::rp_history {
+ 
+    std::atomic<uint32_t> refcount = 0; /* Reference count to prevent deletion when active. */
+    std::atomic<uint64_t> last_use_ts;  /* Last time a reference was dropped, in monotonic nanoseconds. */
++   std::atomic<uint32_t> sample_seq = 0; /* Steady-state sampling divider counter. */
+ 
+    rp_history(uint64_t hash): hash(hash), last_use_ts(os_time_get_nano()), profiled(hash)
+    {
+@@ -1042,11 +1043,18 @@ struct tu_autotune::rp_history {
+    struct bandwidth_algo {
+     private:
+       exponential_average<uint32_t> mean_samples_passed;
++      std::atomic<uint32_t> samples_seen = 0;
+ 
+     public:
+       void update(uint32_t samples)
+       {
+          mean_samples_passed.add(samples);
++         samples_seen.fetch_add(1, std::memory_order_relaxed);
++      }
++
++      bool is_settled() const
++      {
++         return samples_seen.load(std::memory_order_relaxed) >= MIN_PROFILE_DURATION_COUNT;
+       }
+ 
+       render_mode get_optimal_mode(rp_history &history,
+@@ -1118,8 +1126,9 @@ struct tu_autotune::rp_history {
+       constexpr static uint32_t PROBABILITY_PREFER_SYSMEM = 80, PROBABILITY_PREFER_GMEM = 20;
+ 
+       std::atomic<uint32_t> sysmem_probability = PROBABILITY_MID;
++      std::atomic<bool> locked = false;  /* If true, the probability will no longer be updated. */
++      std::atomic<bool> settled = false; /* If true, both modes collected enough samples and resolved. */
+       bool should_reset = false; /* If true, will reset sysmem_probability before next update. */
+-      bool locked = false;       /* If true, the probability will no longer be updated. */
+       uint64_t seed[2] { 0x3bffb83978e24f88, 0x9238d5d56c71cd35 };
+ 
+       bool is_sysmem_winning = false;
+@@ -1131,9 +1140,33 @@ struct tu_autotune::rp_history {
+          seed[1] = hash;
+       }
+ 
++      static uint32_t get_hysteresis_pct()
++      {
++         static int pct = -1;
++         if (pct < 0) {
++            int64_t val = debug_get_num_option("TU_AUTOTUNE_HYSTERESIS_PCT", 5);
++            if (val < 0)
++               val = 0;
++            else if (val > 50)
++               val = 50;
++            pct = static_cast<int>(val);
++         }
++         return static_cast<uint32_t>(pct);
++      }
++
++      bool is_locked() const
++      {
++         return locked.load(std::memory_order_relaxed);
++      }
++
++      bool is_settled() const
++      {
++         return settled.load(std::memory_order_relaxed);
++      }
++
+       void update(rp_history &history, bool immediate)
+       {
+-         if (locked)
++         if (locked.load(std::memory_order_relaxed))
+             return;
+ 
+          auto &sysmem_ema = history.sysmem_rp_average;
+@@ -1151,13 +1184,15 @@ struct tu_autotune::rp_history {
+                sysmem_prob = 0;
+             } else {
+                sysmem_prob = gmem_ema.get() < sysmem_ema.get() ? 0 : PROBABILITY_MAX;
+-               locked = true;
++               settled.store(true, std::memory_order_relaxed);
++               locked.store(true, std::memory_order_relaxed);
+             }
+          } else {
+             if (sysmem_ema.count < MIN_PROFILE_DURATION_COUNT || gmem_ema.count < MIN_PROFILE_DURATION_COUNT) {
+                /* Not enough data to make a decision, bias towards least used. */
+                sysmem_prob = sysmem_ema.count < gmem_ema.count ? PROBABILITY_PREFER_SYSMEM : PROBABILITY_PREFER_GMEM;
+                should_reset = true;
++               settled.store(false, std::memory_order_relaxed);
+             } else {
+                if (should_reset) {
+                   sysmem_prob = PROBABILITY_MID;
+@@ -1170,13 +1205,18 @@ struct tu_autotune::rp_history {
+ 
+                uint64_t avg_sysmem = sysmem_ema.get();
+                uint64_t avg_gmem = gmem_ema.get();
++               uint64_t min_avg_step = MIN2(avg_sysmem, avg_gmem);
++               uint64_t max_avg_step = MAX2(avg_sysmem, avg_gmem);
++               uint32_t hyst_pct = get_hysteresis_pct();
++               bool outside_hysteresis =
++                  min_avg_step == 0 || (100 * (max_avg_step - min_avg_step)) >= (hyst_pct * min_avg_step);
+ 
+-               if (avg_gmem < avg_sysmem) {
++               if (outside_hysteresis && avg_gmem < avg_sysmem) {
+                   if (sysmem_prob > FAST_MIN_PROBABILITY && sysmem_prob <= FAST_MAX_PROBABILITY)
+                      sysmem_prob = MAX2(sysmem_prob - FAST_STEP_DELTA, FAST_MIN_PROBABILITY);
+                   else if (sysmem_prob > SLOW_MIN_PROBABILITY)
+                      sysmem_prob = MAX2(sysmem_prob - SLOW_STEP_DELTA, SLOW_MIN_PROBABILITY);
+-               } else if (avg_sysmem < avg_gmem) {
++               } else if (outside_hysteresis && avg_sysmem < avg_gmem) {
+                   if (sysmem_prob >= FAST_MIN_PROBABILITY && sysmem_prob < FAST_MAX_PROBABILITY)
+                      sysmem_prob = MIN2(sysmem_prob + FAST_STEP_DELTA, FAST_MAX_PROBABILITY);
+                   else if (sysmem_prob < SLOW_MAX_PROBABILITY)
+@@ -1202,11 +1242,12 @@ struct tu_autotune::rp_history {
+                }
+ 
+                bool has_resolved = sysmem_prob == SLOW_MAX_PROBABILITY || sysmem_prob == SLOW_MIN_PROBABILITY;
++               settled.store(has_resolved, std::memory_order_relaxed);
+                bool enough_samples =
+                   sysmem_ema.count >= MIN_LOCK_DURATION_COUNT && gmem_ema.count >= MIN_LOCK_DURATION_COUNT;
+                uint64_t min_avg = MIN2(avg_sysmem, avg_gmem);
+                uint64_t max_avg = MAX2(avg_sysmem, avg_gmem);
+-               uint64_t percent_diff = (100 * (max_avg - min_avg)) / min_avg;
++               uint64_t percent_diff = min_avg ? (100 * (max_avg - min_avg)) / min_avg : 100;
+ 
+                if (has_resolved && enough_samples && max_avg >= MIN_LOCK_THRESHOLD &&
+                    percent_diff >= LOCK_PERCENT_DIFF && (now - winning_since_ts) >= LOCK_TIME_WINDOW_NS) {
+@@ -1214,7 +1255,7 @@ struct tu_autotune::rp_history {
+                      sysmem_prob = 0;
+                   else
+                      sysmem_prob = 100;
+-                  locked = true;
++                  locked.store(true, std::memory_order_relaxed);
+                }
+             }
+          }
+@@ -1224,7 +1265,8 @@ struct tu_autotune::rp_history {
+          at_log_profiled_h("update%s avg_gmem: %" PRIu64 " us (%" PRIu64 " samples) avg_sysmem: %" PRIu64
+                            " us (%" PRIu64 " samples) = sysmem_probability: %" PRIu32 " locked: %u",
+                            history.hash, immediate ? "-imm" : "", ticks_to_us(gmem_ema.get()), gmem_ema.count,
+-                           ticks_to_us(sysmem_ema.get()), sysmem_ema.count, sysmem_prob, locked);
++                           ticks_to_us(sysmem_ema.get()), sysmem_ema.count, sysmem_prob,
++                           locked.load(std::memory_order_relaxed));
+       }
+ 
+     public:
+@@ -1955,7 +1997,31 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+          history.preempt_optimize.mark_as_latency_sensitive();
+       }
+    }
+-   *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
++   static int steady_div = -1;
++   if (steady_div < 0) {
++      int64_t val = debug_get_num_option("TU_AUTOTUNE_STEADY_DIV", 8);
++      steady_div = val > 1 ? static_cast<int>(val) : 1;
++   }
++
++   bool should_sample = true;
++   if (!config.test(mod_flag::PREEMPT_OPTIMIZE) && !early_return_mode) {
++      if (config.is_enabled(algorithm::PROFILED) || config.is_enabled(algorithm::PROFILED_IMM)) {
++         if (history.profiled.is_locked()) {
++            should_sample = false;
++         } else if (steady_div > 1 && history.profiled.is_settled()) {
++            uint32_t seq = history.sample_seq.fetch_add(1, std::memory_order_relaxed);
++            should_sample = (seq % static_cast<uint32_t>(steady_div)) == 0;
++         }
++      } else if (config.is_enabled(algorithm::BANDWIDTH)) {
++         if (steady_div > 1 && history.bandwidth.is_settled()) {
++            uint32_t seq = history.sample_seq.fetch_add(1, std::memory_order_relaxed);
++            should_sample = (seq % static_cast<uint32_t>(steady_div)) == 0;
++         }
++      }
++   }
++
++   if (should_sample)
++      *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
+ 
+    if (config.test(mod_flag::PREEMPT_OPTIMIZE) && history.preempt_optimize.is_latency_sensitive()) {
+       /* Try to mitigate the risk of high preemption latency by always using GMEM, which should break up any larger

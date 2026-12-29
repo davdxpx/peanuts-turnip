@@ -1,0 +1,46 @@
+Subject: tu: mix runtime tuning env vars into pipeline cache UUID
+SPDX-License-Identifier: GPL-3.0-only
+
+Include FD_DEV_FEATURES, TU_UBO_SUBVEC4_LDC, TU_NOVS_PREAMBLE, and
+TU_PWR_CONSTRAINT_MODE (name, presence byte, and NUL-terminated value)
+in tu_device_get_cache_uuid() BLAKE3 hashing so toggling any switch
+invalidates stale pipeline/shader caches automatically.
+
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index efc0ff0..553292e 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -9,8 +9,8 @@
+ 
+ #include "tu_device.h"
+ 
+-#ifdef PEANUTS_TURNIP_PGO_GEN
+ #include <stdlib.h>
++#ifdef PEANUTS_TURNIP_PGO_GEN
+ #include <unistd.h>
+ #endif
+ 
+@@ -138,6 +138,22 @@ tu_device_get_cache_uuid(struct tu_physical_device *device, void *uuid)
+    _mesa_blake3_update(&ctx, &device->uche_trap_base, sizeof(device->uche_trap_base));
+    _mesa_blake3_update(&ctx, &device->compiler_options,
+                        sizeof(device->compiler_options));
++
++   static const char *const cache_env_vars[] = {
++      "FD_DEV_FEATURES",
++      "TU_UBO_SUBVEC4_LDC",
++      "TU_NOVS_PREAMBLE",
++      "TU_PWR_CONSTRAINT_MODE",
++   };
++   for (unsigned i = 0; i < ARRAY_SIZE(cache_env_vars); i++) {
++      const char *name = cache_env_vars[i];
++      const char *val = getenv(name);
++      uint8_t present = val != NULL ? 1 : 0;
++      _mesa_blake3_update(&ctx, name, strlen(name) + 1);
++      _mesa_blake3_update(&ctx, &present, sizeof(present));
++      if (val)
++         _mesa_blake3_update(&ctx, val, strlen(val) + 1);
++   }
+    _mesa_blake3_final(&ctx, blake3);
+ 
+    memcpy(uuid, blake3, VK_UUID_SIZE);
