@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "profile": "a650-a660",
+  "generation": "a6xx",
+  "displayName": "Adreno 650-690 (SD 865 / 870 / 888 / 8cx Gen 3 Class)",
+  "chipIds": [
+    "0x06050000", "0x06060000", "0x06080000", "0x06090000"
+  ],
+  "chips": ["650", "660", "680", "690"],
+  "minApi": 31,
+  "recommendedTargets": ["a6xx-opt", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform",
+    "IR3_OPT_MAX_ITERS": "10",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "0"
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false
+  },
+  "notes": [
+    "Covers Snapdragon 865/870 (A650), Snapdragon 888/888+ (A660), and compute parts (A680/A690).",
+    "A/B logs on Adreno 650 confirmed a ~3x GPU busy regression when fragment-stage TU_IR3_SCHED_LOWER_LIVE is enabled; keep it disabled.",
+    "Verify hardware timestampPeriod matches 19.2 MHz (about 52.08 ns)."
+  ]
+}

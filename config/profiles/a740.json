@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "profile": "a740",
+  "generation": "a7xx",
+  "displayName": "Adreno 740 (Snapdragon 8 Gen 2)",
+  "chipIds": ["0x07040000"],
+  "chips": ["740"],
+  "minApi": 31,
+  "recommendedTargets": ["a7xx-pgo", "a7xx-opt", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform",
+    "IR3_OPT_MAX_ITERS": "10",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "1"
+  },
+  "ubwcPolicy": {
+    "mode": "auto-detect",
+    "hardcodeEnableTpUbwcFlagHint": false,
+    "notes": "Rely on Mesa/KGSL auto-detection for UBWC flags on A740. Never hardcode enable_tp_ubwc_flag_hint in FD_DEV_FEATURES or driver patches because different A740 silicon/firmware combinations behave differently."
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false,
+    "disallowedMesaCommits": ["c5ef4bdfab"]
+  },
+  "notes": [
+    "Primary validation profile for Snapdragon 8 Gen 2 devices (for example AYN Thor).",
+    "UBWC hint is auto-detected; do NOT hardcode enable_tp_ubwc_flag_hint.",
+    "Do not use Mesa commit c5ef4bdfab (blacklisted on Adreno 7xx by Peanuts Native).",
+    "Do not enable fragment-stage TU_IR3_SCHED_LOWER_LIVE.",
+    "TU_OQ_WFI defaults to 0 so query-wait-skip stays effective where validated."
+  ]
+}

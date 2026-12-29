@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "profile": "a630-a640",
+  "generation": "a6xx",
+  "displayName": "Adreno 630-644 (SD 845 / 855 / 765 / 778G Class)",
+  "chipIds": [
+    "0x06020000", "0x06030000", "0x06040000",
+    "0x06040200", "0x06040300", "0x06040400"
+  ],
+  "chips": ["620", "630", "640", "642", "642L", "643", "644"],
+  "minApi": 31,
+  "recommendedTargets": ["a6xx-opt", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform",
+    "IR3_OPT_MAX_ITERS": "8",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "0"
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false
+  },
+  "notes": [
+    "Covers Snapdragon 845 (A630), 855/855+ (A640), 765G (A620), and 778G/7 Gen 1 (A642/A643/A644).",
+    "Uses Turnip GMEM autotuner by default with hysteresis tuned against thrashing.",
+    "Never enable fragment-stage TU_IR3_SCHED_LOWER_LIVE."
+  ]
+}

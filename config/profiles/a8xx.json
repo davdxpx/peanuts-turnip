@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "profile": "a8xx",
+  "generation": "a8xx",
+  "displayName": "Adreno 8xx / Gen8 (810-850)",
+  "chipIds": [
+    "0x08010000", "0x08010200", "0x08020500", "0x08020900",
+    "0x08030000", "0x08030001", "0x08030100", "0x08040000",
+    "0x08040500", "0x08050000"
+  ],
+  "chips": ["810", "812", "825", "829", "830", "830v1", "831", "840", "845", "850"],
+  "minApi": 34,
+  "recommendedTargets": ["a8xx-gen8", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform",
+    "IR3_OPT_MAX_ITERS": "12",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "1"
+  },
+  "smallGmemOverrides": {
+    "chips": ["810", "812", "829"],
+    "TU_DEBUG": "noconform,sysmem",
+    "FD_DEV_FEATURES": "",
+    "notes": "Small-GMEM Gen8 parts (A810, A812, A829) default to sysmem rendering to avoid tile-memory overflows and GMEM thrashing."
+  },
+  "swapchainPolicy": {
+    "allowUbwcFlag0x10000000": false,
+    "notes": "Never set swapchain UBWC bit 0x10000000 on Adreno 8xx; doing so triggers display corruption or presentation hangs on current Gen8 stacks."
+  },
+  "cpuIsaPolicy": {
+    "allowSve": false,
+    "allowSve2": false,
+    "notes": "Build a8xx-gen8 with -march=armv8.6-a+fp16+dotprod -mtune=cortex-x4 only. Do not enable SVE or SVE2."
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false
+  },
+  "notes": [
+    "Covers Adreno 8xx / Gen8 family (810/812/825/829/830/830v1/831/840/845/850) on Android 14+ (API 34+).",
+    "Small-GMEM sysmem default applies specifically to A810, A812, and A829.",
+    "Never enable A8xx swapchain UBWC bit 0x10000000.",
+    "Never enable SVE/SVE2 compiler flags.",
+    "Do not enable fragment-stage TU_IR3_SCHED_LOWER_LIVE."
+  ]
+}

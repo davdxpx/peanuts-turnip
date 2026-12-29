@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "profile": "a810-a829",
+  "generation": "a8xx",
+  "displayName": "Adreno 810 / 812 / 825 / 829 (Small-GMEM Gen8)",
+  "chipIds": ["0x08010000", "0x08010200", "0x08020500", "0x08020900"],
+  "chips": ["810", "812", "825", "829"],
+  "minApi": 34,
+  "recommendedTargets": ["a8xx-gen8", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform,sysmem",
+    "IR3_OPT_MAX_ITERS": "12",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "0"
+  },
+  "smallGmemOverrides": {
+    "chips": ["810", "812", "829"],
+    "TU_DEBUG": "noconform,sysmem",
+    "notes": "A810, A812, and A829 default to sysmem rendering to prevent GMEM overflow and flicker."
+  },
+  "swapchainPolicy": {
+    "allowUbwcFlag0x10000000": false,
+    "notes": "Never set swapchain UBWC bit 0x10000000 on Adreno 8xx."
+  },
+  "cpuIsaPolicy": {
+    "allowSve": false,
+    "allowSve2": false,
+    "notes": "Build a8xx-gen8 with -march=armv8.6-a+fp16+dotprod -mtune=cortex-x4 only."
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false
+  },
+  "notes": [
+    "Covers Snapdragon 7s Gen 3 / 7s Gen 4 / 6 Gen 4 (A810/A812), 8s Gen 4 (A825), and A829 on Android 14+ (API 34+).",
+    "A825 has larger GMEM than A810/A812/A829; override TU_DEBUG=noconform on A825 if GMEM is verified stable.",
+    "Never enable A8xx swapchain UBWC bit 0x10000000 or SVE/SVE2 compiler flags."
+  ]
+}

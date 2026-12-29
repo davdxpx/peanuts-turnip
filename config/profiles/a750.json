@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "profile": "a750",
+  "generation": "a7xx",
+  "displayName": "Adreno 750 / 753 (Snapdragon 8 Gen 3)",
+  "chipIds": ["0x07050000", "0x07050300"],
+  "chips": ["750", "753"],
+  "minApi": 31,
+  "recommendedTargets": ["a7xx-pgo", "a7xx-opt", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform",
+    "IR3_OPT_MAX_ITERS": "12",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "1"
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false,
+    "disallowedMesaCommits": ["c5ef4bdfab"]
+  },
+  "notes": [
+    "Tuned for Snapdragon 8 Gen 3 (Adreno 750) and A753 variants.",
+    "Higher IR3_OPT_MAX_ITERS (12) trades slight compile time for tighter ALU/register output on complex shaders.",
+    "Do not use Mesa commit c5ef4bdfab (blacklisted on Adreno 7xx by Peanuts Native).",
+    "Do not enable fragment-stage TU_IR3_SCHED_LOWER_LIVE."
+  ]
+}

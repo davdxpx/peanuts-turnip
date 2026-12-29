@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "profile": "a6xx",
+  "generation": "a6xx",
+  "displayName": "Adreno 6xx Baseline",
+  "chipIds": [
+    "0x06010000", "0x06010200", "0x06010500", "0x06010600", "0x06010800",
+    "0x06010900", "0x06020000", "0x06030000", "0x06040000", "0x06040200",
+    "0x06040300", "0x06040400", "0x06050000", "0x06060000", "0x06080000",
+    "0x06090000"
+  ],
+  "chips": ["610", "612", "615", "616", "618", "619", "620", "630", "640", "642", "642L", "643", "644", "650", "660", "680", "690"],
+  "minApi": 31,
+  "recommendedTargets": ["a6xx-opt", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform",
+    "IR3_OPT_MAX_ITERS": "8",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "1"
+  },
+  "smallGmemOverrides": {
+    "chips": ["610", "612", "615", "616", "618", "619"],
+    "TU_DEBUG": "noconform,sysmem",
+    "notes": "Parts with compact GMEM can benefit from sysmem rendering under high render-target pressure to avoid excessive binning overhead."
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false
+  },
+  "notes": [
+    "Baseline tuning for Adreno 6xx across Snapdragon 6xx/7xx/8xx (610-690).",
+    "Do not enable fragment-stage TU_IR3_SCHED_LOWER_LIVE; keep register-pressure scheduling conservative.",
+    "Verify hardware timestampPeriod matches 19.2 MHz (about 52.08 ns) on target devices."
+  ]
+}

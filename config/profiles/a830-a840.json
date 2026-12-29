@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "profile": "a830-a840",
+  "generation": "a8xx",
+  "displayName": "Adreno 830 / 831 / 840 / 845 / 850 (Flagship Gen8)",
+  "chipIds": [
+    "0x08030000", "0x08030001", "0x08030100",
+    "0x08040000", "0x08040500", "0x08050000"
+  ],
+  "chips": ["830", "830v1", "831", "840", "845", "850"],
+  "minApi": 34,
+  "recommendedTargets": ["a8xx-gen8", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform",
+    "IR3_OPT_MAX_ITERS": "12",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "0"
+  },
+  "swapchainPolicy": {
+    "allowUbwcFlag0x10000000": false,
+    "notes": "Never set swapchain UBWC bit 0x10000000 on Adreno 8xx."
+  },
+  "cpuIsaPolicy": {
+    "allowSve": false,
+    "allowSve2": false,
+    "notes": "Build a8xx-gen8 with -march=armv8.6-a+fp16+dotprod -mtune=cortex-x4 only."
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false
+  },
+  "notes": [
+    "Covers Snapdragon 8 Elite (A830/A830v1/A831), 8 Elite Gen 5 (A840), and A845/A850 variants on Android 14+ (API 34+).",
+    "Track LRZ end-of-pass control reset (patches/lrz/0001) to prevent large fast-clear hangs on Gen8.",
+    "Track A845/A850 cat4 repeat, tex-query 16-bit dst, mova/dpacc delay, linear compute subgroup, and draw-param fixes.",
+    "Never enable A8xx swapchain UBWC bit 0x10000000 or SVE/SVE2 compiler flags."
+  ]
+}

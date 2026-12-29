@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "profile": "a610-a619",
+  "generation": "a6xx",
+  "displayName": "Adreno 610-619 (Compact GMEM A6xx)",
+  "chipIds": [
+    "0x06010000", "0x06010200", "0x06010500",
+    "0x06010600", "0x06010800", "0x06010900"
+  ],
+  "chips": ["610", "612", "615", "616", "618", "619"],
+  "minApi": 31,
+  "recommendedTargets": ["a6xx-opt", "universal"],
+  "env": {
+    "FD_DEV_FEATURES": "",
+    "TU_DEBUG": "noconform,sysmem",
+    "IR3_OPT_MAX_ITERS": "8",
+    "TU_OQ_WFI": "0",
+    "TU_UBO_SUBVEC4_LDC": "0"
+  },
+  "peanutsNativeTips": {
+    "upscaler": "Bilinear or Nearest neighbor recommended on GPU-bound A610-A619 parts.",
+    "extraEnv": "Test DM_VK_CHUNK_PASS=0, DM_VK_CHUNK=600, or DM_VK_OCCLUSION=0 when fill-rate bound."
+  },
+  "invariants": {
+    "timestampPeriodNs": 52.083332,
+    "allowFragmentIr3SchedLowerLive": false
+  },
+  "notes": [
+    "Covers Snapdragon 6xx/7xx entry and mid-range parts (Adreno 610, 612, 615, 616, 618, 619).",
+    "Defaults to TU_DEBUG=noconform,sysmem to avoid tile-binning stalls on compact GMEM.",
+    "Override per game with TU_DEBUG=noconform,gmem if a title benefits from tile rendering.",
+    "Never enable fragment-stage TU_IR3_SCHED_LOWER_LIVE."
+  ]
+}
