@@ -14,7 +14,7 @@ for Android Adreno 6xx, 7xx, and 8xx GPUs.
    aligns all `PT_LOAD` segments to at least 16 KB (`0x4000`), and passes
    `verify/elf_audit.py`.
 3. **Multi-generation optimization without breaking older silicon.** Instead of
-   one compromise binary, I publish 5 targets spanning `armv8.2-a` through
+   one compromise binary, I publish 5 targets spanning `armv8-a` through
    `armv8.6-a` (explicitly excluding SVE/SVE2 on A8xx), plus a profile-guided
    `a7xx-pgo` build.
 4. **Native Peanuts Native integration.** Packages declare capability flags in
@@ -34,7 +34,7 @@ peanuts-turnip/
       a630-a640.json       # Mid/legacy flagship A6xx
       a650-a660.json       # SD 865/870/888 class A6xx
       a6xx.json            # Baseline A6xx fallback profile
-      a710-a722.json       # Small-GMEM A7xx (sysmem default)
+      a710-a722.json       # Small-GMEM A7xx
       a730.json            # SD 8 Gen 1 / 8+ Gen 1 / 7+ Gen 2
       a740.json            # SD 8 Gen 2 (auto-detect UBWC policy)
       a750.json            # SD 8 Gen 3 / A753
@@ -44,11 +44,12 @@ peanuts-turnip/
   patches/
     00-android-kgsl/       # KGSL power constraint, zero-submit present,
                            # host-ptr import, gralloc UBWC guard
-    10-chip-support/       # A7xx BR-only RB regs, divergent UBO subvec4 LDC,
-                           # small-GMEM sysmem default
-    20-nvn-correctness/    # Occlusion-query batch WFI and contiguous copy
-    30-perf-cpu-mem/       # Compute state dedup, pcache & memory trims
+    10-chip-support/       # A7xx BR-only RB regs and UBO loads, A8xx sysmem
+                           # default, A845/A850, A8xx LRZ and bindless fixes
+    20-nvn-correctness/    # Occlusion query waits and copies, draw state fix
+    30-perf-cpu-mem/       # Compute state dedup, command stream memory, LRZ
     40-ir3-compiler/       # Fewer-registers VS/CS, ir3 opt iters & novs
+    50-mesa-backports/     # Mesa fixes and merge requests after the pin
     series/                # Target-specific ordered .series files
   build/
     Dockerfile             # Ubuntu 24.04 + NDK r28c + LLVM/BOLT image
@@ -57,6 +58,7 @@ peanuts-turnip/
     package.py             # Deterministic flat AdrenoTools ZIP + manifest.json
     pgo/                   # Device trace collector + llvm-profdata merger
   verify/
+    chip_check.py          # Every listed GPU has a Mesa device entry
     elf_audit.py           # Pure-stdlib ELF64 + ZIP + metadata hard gate
     device_smoke.sh        # adb push (exec-in + sha256) + 19.2 MHz timer check
   docs/                    # Architecture, patches, compat, PGO, troubleshooting
@@ -97,10 +99,12 @@ peanuts-turnip/
 - **`supportsHostPtrImport: true`** in `meta.json`: signals support for
   `VK_EXT_external_memory_host` over KGSL
   (`00-android-kgsl/0003-kgsl-host-ptr-import.patch`).
-- **`DM_VK_GIDENT`:** enables guest-identity direct host-pointer memory import
-  in Peanuts Native without redundant staging copies.
-- **`DM_VK_RAWLOAD=2`:** pairs with safe host-pointer import and coherent load
-  paths to minimize CPU copy overhead for dynamic vertex/uniform buffers.
+- **`DM_VK_GIDENT`:** imports guest memory in place. The GPU address equals the
+  CPU address only between `0x1000000000` and `0x4000000000` (KGSL's SVM window).
+- **`DM_VK_RAWLOAD=2`:** lets shaders read guest addresses without a lookup. It
+  is only right when all guest memory was imported at the same address. With a
+  guest base at `0x4000000000` or above use `DM_VK_GIDENT=0` and
+  `DM_VK_RAWLOAD=1`.
 
 Always keep `DM_VK_CLASSIC_RP=0` (classic render passes off) when running
 Turnip in Peanuts Native, because Turnip natively accelerates dynamic

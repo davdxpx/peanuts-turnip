@@ -6,12 +6,11 @@ and A8xx devices and the exact fixes or environment overrides to test.
 ## Corruption and Visual Glitches
 
 ### 8-row staircase corruption on Adreno 7xx
-- **Cause:** Indirect sub-vec4 fragment-shader UBO loads on Adreno 7xx.
+- **Cause:** Divergent indirect fragment-shader UBO loads of less than a vec4 on
+  Adreno 7xx. The driver loads the whole vec4 instead since `pn4`.
 - **Fix:** Ensure `TU_UBO_SUBVEC4_LDC=1` (default on in `a710-a722`, `a730`,
   `a740`, and `a750` profiles). Set `TU_UBO_SUBVEC4_LDC=0` only when A/B
   testing whether a title is unaffected.
-- **Note:** If toggling `TU_UBO_SUBVEC4_LDC` manually on a driver that does not
-  key the shader cache on it, clear the game's shader cache and relaunch.
 
 ### Adreno 740 corruption or second-screen flicker on `V@0676` firmware (for example AYN Thor Max)
 - **Cause:** Forcing `enable_tp_ubwc_flag_hint=1` on devices whose system
@@ -35,8 +34,8 @@ and A8xx devices and the exact fixes or environment overrides to test.
 - **Cause:** Known A845/A850 microcode quirks around category-4 repeat, 32-bit
   `tex_query` destinations, `mova` / `dp2acc` / `dp4acc` delay slots, and
   tiled compute subgroup dispatch.
-- **Status:** Tracked in [`docs/PATCHES.md`](PATCHES.md) under Adreno 8xx
-  next-wave fixes.
+- **Status:** Worked around since `pn4`
+  (`10-chip-support/0004-a845-a850-support.patch`), not tested on my own device.
 
 ### Alpha-test / mask mismatches on A8xx (`A2B10G10R10`)
 - **Cause:** KGSL A8xx samples 2-bit alpha in thirds rather than exact
@@ -45,7 +44,7 @@ and A8xx devices and the exact fixes or environment overrides to test.
 
 ## Hangs, Crashes, and Memory Issues
 
-### GMEM flicker, tile thrashing, or binning stalls on A610-A619 / A710 / A720 / A722 / A810 / A812 / A829
+### GMEM flicker, tile thrashing, or binning stalls on A610-A619 / A810 / A812 / A829
 - **Cause:** Compact GMEM tile memory saturates on multi-target render passes.
 - **Fix:** These chips default to `sysmem` (`TU_DEBUG=noconform,sysmem`). To
   test tile rendering on a specific game, override with `TU_DEBUG=noconform,gmem`
@@ -53,8 +52,7 @@ and A8xx devices and the exact fixes or environment overrides to test.
 
 ### GPU hang on large fast-cleared LRZ buffers on A8xx
 - **Cause:** Missing end-of-pass LRZ control reset on Gen8.
-- **Status:** Tracked via `patches/lrz/0001-tu-a8xx-lrz-reset-cntl-after-flush.patch`
-  in `docs/PATCHES.md`.
+- **Status:** Fixed since `pn4` (`10-chip-support/0005-a8xx-lrz-reset.patch`).
 
 ### Driver rejected or blacklisted on Adreno 7xx
 - **Cause:** Build based on Mesa commit `c5ef4bdfab` (`KnownDrivers.BAD`).
@@ -68,16 +66,15 @@ and A8xx devices and the exact fixes or environment overrides to test.
   `>= 0x4000` and zero `libc++_shared.so` in `DT_NEEDED`.
 
 ### `SIGILL` on older Snapdragon SoCs
-- **Cause:** Installing `a8xx-gen8` (`armv8.6-a`) or `a7xx-opt` (`armv8.4-a`)
-  on an A6xx / older ARMv8.2 CPU.
-- **Fix:** Install `a6xx-opt` or `universal` instead.
+- **Cause:** An optimized build on a phone with older CPU cores, or `universal`
+  up to `pn3` on an Adreno 610, whose Cortex-A73 cores have no LSE atomics.
+- **Fix:** Install `universal` from `pn4` or later. It runs on every arm64 CPU.
 
 ### Android kills the app (LMKD) or RAM climbs during long sessions
 - **Causes:** Oversized command-stream BO retention on reset, uncached heap
   budget allocation overshoot, or missing Android LMKD headroom.
-- **Checks:** Verify `30-perf-cpu-mem/0002-pcache-and-memory-trims.patch` is
-  active and track next-wave fixes (Mesa `6bdce2d3`, `ARMSX2` oversized CS BO
-  release, `MemAvailable` 100 ms cache) in `docs/PATCHES.md`.
+- **Status:** All three are handled since `pn4`. `TU_LMKD_HEADROOM_PCT` (default
+  `12`) sets how much memory stays free for the system.
 
 ## Performance Issues
 
@@ -107,7 +104,8 @@ and A8xx devices and the exact fixes or environment overrides to test.
 - `meta.json` contains `supportsQueryWaitSkip: true`,
   `supportsHostPtrImport: true`, and `license: "GPL-3.0-only"`.
 - `libraryName` and `DT_SONAME` both equal `vulkan.ad0xxx.so`.
-- `DM_VK_GIDENT` and `DM_VK_RAWLOAD=2` can be enabled safely when
-  `supportsHostPtrImport: true` is declared.
+- Burnt out scenes with black characters (seen in Ocarina of Time):
+  `DM_VK_RAWLOAD=2` reads guest addresses that the GPU does not have. Set
+  `DM_VK_GIDENT=0` and `DM_VK_RAWLOAD=1`.
 - Always evaluate smoothness from the second launch onward so the shader cache
   is populated.

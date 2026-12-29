@@ -12,7 +12,13 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   - Rob Clark, Connor Abbott, Danylo Piliaiev, Job Noorman, Faith Ekstrand,
     and all Mesa Freedreno/Turnip contributors.
 - **Danylo Piliaiev** - Turnip/Freedreno architecture, KGSL backend, and
-  ongoing Adreno 7xx/8xx bring-up in upstream Mesa.
+  ongoing Adreno 7xx/8xx bring-up in upstream Mesa. Pipeline memory pool,
+  LRZ, Adreno 725/730 and SSBO load merge requests.
+- **Emma Anholt, Connor Abbott, Job Noorman, Rob Clark, Artem Peshkov, Birk
+  Skyum, Sangeetha Pokala, Rishav Sanjay, utzcoz, rusmitkov, Hugo223** - Authors
+  of the other changes in `patches/50-mesa-backports/`.
+- **Lakshman Chandu Kondreddy, Tupili Krishna Gowtham Reddy** (Qualcomm) -
+  Adreno 845 and 850 device support.
 - **bylaws (`libadrenotools`)** - Android custom Adreno Vulkan driver loader
   specification.
 
@@ -40,9 +46,9 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   small-GMEM `sysmem` defaults (A710/A720/A722/A810/A812/A829),
   `TU_UBO_SUBVEC4_LDC`, and confirming the Adreno 650 regression from
   fragment-stage `TU_IR3_SCHED_LOWER_LIVE`.
-- **`Royal-Leiru/evenwake` (GPL-3.0)** - Turnip optimization ideas for AYN Thor
-  (zero-submit present copy, occlusion-query batch copy, and VS/CS
-  fewer-registers scheduling). `peanuts-turnip` applies these concepts on top
+- **Asterwake and `Royal-Leiru/evenwake` (GPL-3.0)** - Turnip optimization ideas
+  for AYN Thor (zero-submit present copy, batched occlusion query waits, VS/CS
+  fewer-registers scheduling, giving oversized command buffers back). `peanuts-turnip` applies these concepts on top
   of pinned Mesa `27.0.0-devel`, never on blacklisted commit `c5ef4bdfab`.
 - **Ocarina Native (MIT)** - KGSL power constraint (`ocn-0002`) and Adreno 7xx
   BR-only RB register (`ocn-0004`) design.
@@ -61,9 +67,14 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   (`RB_RESOLVE_CR_CNTL`, SP hysteresis, `GRAS_LRZ_COLOR_COMP_MASK`).
 - **Artem Peshkov** - Adreno 830/831 indexed draw split workaround
   (Mesa issue `#17166`) and driver compatibility engineering.
-- **The412Banner** - Adreno 850 draw parameter fixes and compatibility triage.
+- **The412Banner** - Adreno 850 half-register sample positions, draw parameter
+  fixes and compatibility triage.
+- **DeadmanDog, maxjivi05, misakayuuki** - Adreno 845/850 shader core
+  workarounds, found on real devices.
+- **Gustash** - LRZ control reset on Adreno 8xx.
 - **StevenMXZ** - Automated multi-generation AdrenoTools build patterns.
-- **MaxsTechReview** - Adreno driver testing and hardware regression reporting.
+- **MaxsTechReview** - Bindless descriptor invalidation on Adreno 8xx, driver
+  testing and hardware regression reporting.
 - **DiskDVD / Droid-Deck / VoltrexKeyva / faux123** - Profiling, KGSL tuning,
   no-VS preamble findings, and community packaging maintenance.
 
