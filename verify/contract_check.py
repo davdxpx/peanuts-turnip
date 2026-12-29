@@ -15,6 +15,8 @@ Checks:
   6. No forbidden compiler flags (-ffast-math, -msve, -msve2, +sve, +sve2)
      appear in config/targets.json.
   7. All checked JSON, Markdown, Python, and .series files are LF-only (CR=0).
+  8. No target is compiled for CPU instructions that a phone with one of its
+     chips lacks.
 
 Uses pure Python stdlib so it runs identically on Linux CI and Windows.
 """
@@ -22,6 +24,7 @@ Uses pure Python stdlib so it runs identically on Linux CI and Windows.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -39,6 +42,23 @@ LOCK_FILE = CONFIG_DIR / "mesa.lock.json"
 REGISTRY_FILE = PATCHES_DIR / "registry.json"
 
 FORBIDDEN_FLAGS = ("-ffast-math", "-msve", "-msve2", "+sve", "+sve2")
+
+# Oldest CPU core sold with these GPUs, where it is older than ARMv8.4. A build
+# with a newer -march dies with SIGILL there.
+#   610: Snapdragon 460/662/665/680 (Cortex-A73 class, no LSE atomics)
+#   615/616/630: Snapdragon 670/710/845 (Cortex-A75, no dot product)
+#   others: Cortex-A76 to X1
+CHIP_CPU: dict[str, tuple[tuple[int, int], frozenset[str]]] = {
+    "610": ((8, 0), frozenset()),
+    **{c: ((8, 2), frozenset({"fp16"})) for c in ("615", "616", "630")},
+    **{
+        c: ((8, 2), frozenset({"fp16", "dotprod"}))
+        for c in ("612", "618", "619", "620", "640", "642", "642L", "643", "644",
+                  "650", "660", "680", "690", "710")
+    },
+}
+MARCH_RE = re.compile(r"-march=armv(\d+)(?:\.(\d+))?-a((?:\+\w+)*)")
+
 VALID_STATUSES = frozenset({"active", "candidate", "archived"})
 VALID_RISKS = frozenset({"low", "medium", "high"})
 
@@ -121,6 +141,28 @@ def check_series_files(root: Path, errors: list[str]) -> dict[str, list[str]]:
     if not series_map:
         errors.append(f"No .series files found in {rel(SERIES_DIR, root)}")
     return series_map
+
+
+def check_cpu_baseline(tid: str, chips: list, cpu_flags: list, errors: list[str]) -> None:
+    """Reject a -march that a phone with one of the target's chips can't run."""
+    marches = [m for m in (MARCH_RE.fullmatch(str(f)) for f in cpu_flags) if m]
+    if len(marches) != 1:
+        errors.append(f"config/targets.json targets.{tid}.cpuFlags needs exactly one -march=armvX.Y-a")
+        return
+    major, minor, ext = marches[0].groups()
+    version = (int(major), int(minor or 0))
+    extensions = set(ext.split("+")) - {""}
+    for chip in chips:
+        if chip not in CHIP_CPU:
+            continue
+        best, supported = CHIP_CPU[chip]
+        missing = sorted(extensions - supported)
+        if version > best or missing:
+            errors.append(
+                f"config/targets.json targets.{tid} is built with {marches[0].group(0)}, but phones with "
+                f"Adreno {chip} only have ARMv{best[0]}.{best[1]} cores"
+                + (f" without {', '.join(missing)}" if missing else "")
+            )
 
 
 def check_targets_and_capabilities(
@@ -232,6 +274,7 @@ def check_targets_and_capabilities(
                         errors.append(
                             f"Forbidden compiler flag {bad!r} in config/targets.json targets.{tid}.cpuFlags: {flag_str!r}"
                         )
+            check_cpu_baseline(tid, tcfg.get("chips", []), cpu_flags, errors)
         for extra_arg in tcfg.get("mesonExtraArgs", []):
             arg_str = str(extra_arg)
             for bad in FORBIDDEN_FLAGS:
