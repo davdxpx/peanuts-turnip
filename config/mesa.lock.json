@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "project": "peanuts-turnip",
+  "license": "GPL-3.0-only",
+  "libName": "vulkan.ad0xxx.so",
+  "soname": "vulkan.ad0xxx.so",
+  "mesa": {
+    "repository": "https://gitlab.freedesktop.org/mesa/mesa.git",
+    "branch": "main",
+    "commit": "37685b9c3e315ed372fd2415a8270c52450d0c0a",
+    "version": "27.0.0-devel",
+    "pinnedDate": "2026-12-29",
+    "notes": "Newer than c5ef4bdfab, which Peanuts Native KnownDrivers.BAD blacklists on Adreno 7xx."
+  },
+  "blacklistedCommits": [
+    {
+      "commit": "c5ef4bdfab",
+      "reason": "Blacklisted by Peanuts Native KnownDrivers.BAD on Adreno 7xx GPUs."
+    }
+  ],
+  "ndk": {
+    "revision": "r28c",
+    "name": "android-ndk-r28c",
+    "version": "28.2.13676358",
+    "archive": "android-ndk-r28c-linux.zip",
+    "url": "https://dl.google.com/android/repository/android-ndk-r28c-linux.zip",
+    "sha1": "a7b54a5de87fecd125a17d54f73c446199e72a64",
+    "sha256": "dfb20d396df28ca02a8c708314b814a4d961dc9074f9a161932746f815aa552f"
+  },
+  "buildInvariants": {
+    "minPageAlignmentBytes": 16384,
+    "allowFastMath": false,
+    "allowLibcxxShared": false,
+    "allowFragmentIr3SchedLowerLive": false,
+    "allowA8xxSwapchainUbwcBit": false,
+    "hardcodeA740UbwcFlagHint": false,
+    "requireSupportsQueryWaitSkip": true,
+    "requireSupportsHostPtrImport": true
+  }
+}
