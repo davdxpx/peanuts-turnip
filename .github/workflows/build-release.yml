@@ -63,7 +63,17 @@ jobs:
 
     steps:
       - name: Checkout peanuts-turnip
-        uses: actions/checkout@v4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! command -v git >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update && apt-get install -y --no-install-recommends ca-certificates git
+          fi
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch --depth 1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
 
       - name: Install build dependencies
         run: |
@@ -173,7 +183,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout peanuts-turnip
-        uses: actions/checkout@v4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! command -v git >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update && apt-get install -y --no-install-recommends ca-certificates git
+          fi
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch --depth 1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
 
       - name: Download all driver artifacts
         uses: actions/download-artifact@v4
