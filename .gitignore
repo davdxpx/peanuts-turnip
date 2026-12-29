@@ -1,0 +1,22 @@
+# Build outputs and packaged artifacts
+dist/
+work/
+build-*/
+out/
+
+# PGO profiles and raw traces
+*.profraw
+*.profdata
+pgo-raw/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editor / OS metadata
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~

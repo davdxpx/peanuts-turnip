@@ -1,0 +1,90 @@
+peanuts-turnip Third-Party Notices and License Summary
+=====================================================
+
+peanuts-turnip build scripts, configuration, packaging, verification tooling,
+documentation, and original patch glue are licensed under the GNU General
+Public License v3.0 only (GPL-3.0-only). See the LICENSE file for the full
+license text.
+
+Because peanuts-turnip integrates community GPL-3.0 Turnip patch work and
+scripts alongside upstream Mesa 3D sources, the combined driver packages and
+this repository are distributed under GPL-3.0-only. Per GPL-3.0 section 7 and
+MIT license compatibility, all upstream MIT, BSD, Apache-2.0, and BSL-1.0
+copyright notices remain preserved below and inside packaged archives.
+
+Upstream Core
+-------------
+
+1. Mesa 3D / Freedreno / Turnip
+   Source:  https://gitlab.freedesktop.org/mesa/mesa
+   License: MIT License (with individual components under MIT, Apache-2.0,
+            BSD-2-Clause, BSD-3-Clause, and BSL-1.0 as documented in Mesa's
+            docs/license.rst and source file headers).
+   This build compiles only the Freedreno/Turnip Vulkan ICD (KGSL backend)
+   from pinned commit 37685b9c3e315ed372fd2415a8270c52450d0c0a (27.0.0-devel).
+
+2. Android NDK r28c (28.2.13676358)
+   Source:  https://developer.android.com/ndk
+   Used as the cross-compilation toolchain and static libc++ runtime.
+   Runtime dynamic dependencies are restricted to standard Android platform
+   system libraries (libc.so, libdl.so, libm.so, liblog.so, libnativewindow.so,
+   libsync.so, libvulkan.so, libz.so, libandroid.so, libhardware.so,
+   libvndksupport.so).
+
+3. libadrenotools Packaging Specification
+   Source:  https://github.com/bylaws/libadrenotools
+   Driver packages follow the flat AdrenoTools ZIP layout (schemaVersion: 1)
+   exporting the Android Vulkan HAL symbol HMI from vulkan.ad0xxx.so.
+
+Community Sources and Referenced Projects
+-----------------------------------------
+
+1. quickfid/Drivers (GPL-3.0)
+   Source:  https://github.com/quickfid/Drivers
+   Referenced for A730/A7xx/A8xx Turnip patch catalogs, Mesa MR tracking,
+   KGSL power constraint and timestamp cache design, autotuner hysteresis,
+   64 KiB command-stream sizing analysis, gralloc UBWC detection, and Android
+   PGO flush notes.
+
+2. MrPurple666/purple-turnip
+   Source:  https://github.com/MrPurple666/purple-turnip
+   Referenced for unified multi-generation (A6xx/A7xx/A8xx) Android driver
+   compatibility tracking and release notes.
+
+3. K11MCH1/AdrenoToolsDrivers
+   Source:  https://github.com/K11MCH1/AdrenoToolsDrivers
+   Referenced for AdrenoTools packaging conventions, A710/A720 sysmem/GMEM
+   behavior notes, One UI UBWC hint notes, and UE5/vkd3d-proton Turnip fixes.
+
+4. Weab-chan/freedreno_turnip-CI (GPL-3.0)
+   Source:  https://github.com/Weab-chan/freedreno_turnip-CI
+   Referenced for automated Android Turnip CI build patterns and historical
+   Adreno 7xx workaround tracking.
+
+5. whitebelyash/freedreno_turnip-CI (whitebelyash/AdrenoToolsDrivers, GPL-3.0)
+   Source:  https://github.com/whitebelyash/AdrenoToolsDrivers
+   Referenced for Adreno 8xx (Gen8) bring-up, A710/A720/A722 small-GMEM notes,
+   and u_gralloc UBWC detection fixes.
+
+6. Alliance-Sky/turnip-peanuts-native (MIT)
+   Source:  https://github.com/Alliance-Sky/turnip-peanuts-native
+   Referenced for Peanuts Native integration rules (KGSL_CONTEXT_PWR_CONSTRAINT,
+   A740 UBWC auto-detect policy, small-GMEM sysmem defaults, TU_UBO_SUBVEC4_LDC,
+   and reverting fragment-stage TU_IR3_SCHED_LOWER_LIVE).
+
+7. Royal-Leiru/evenwake (GPL-3.0)
+   Source:  https://github.com/Royal-Leiru/evenwake
+   Referenced for Ocarina of Time Switch 2 / AYN Thor Turnip tuning concepts
+   (host-pointer import, zero-submit present copy, occlusion-query batch copy,
+   fewer-registers VS/CS scheduling). Note: peanuts-turnip is built on newer
+   Mesa 27.0.0-devel, never on blacklisted commit c5ef4bdfab.
+
+8. Ocarina Native (MIT)
+   Referenced for KGSL power constraint (ocn-0002) and A7xx BR-only RB
+   register (ocn-0004) concepts.
+
+9. ZahakJ
+   Referenced for VK_EXT_external_memory_host (gident import) concepts for
+   Android KGSL.
+
+See CREDITS.md for the full list of upstream and community contributors.
