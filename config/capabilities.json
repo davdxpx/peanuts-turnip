@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 1,
+  "peanutsContract": 1,
+  "license": "GPL-3.0-only",
+  "libraryName": "vulkan.ad0xxx.so",
+  "contract": {
+    "schemaVersion": 1,
+    "peanutsContract": 1,
+    "libraryName": "vulkan.ad0xxx.so",
+    "supportsQueryWaitSkip": true,
+    "supportsHostPtrImport": true,
+    "notes": "Drivers packaged by peanuts-turnip advertise these contract fields in meta.json and dist/manifest.json so Peanuts Native core-v2 can enable verified fast paths without filename heuristics."
+  },
+  "capabilities": {
+    "kgslPowerConstraint": {
+      "description": "Requests KGSL_CONTEXT_PWR_CONSTRAINT during draw context creation with safe fallback when unsupported by the kernel.",
+      "runtimeEnv": null,
+      "consumerKnob": "DM_VK_GPU_FLOOR",
+      "introducedIn": "pn1",
+      "notes": "Required for rootless KGSL_PROP_PWR_CONSTRAINT clock floor hints in Peanuts Native."
+    },
+    "contextOnlyPowerConstraint": {
+      "description": "Keeps KGSL_CONTEXT_PWR_CONSTRAINT enabled at context creation while omitting redundant per-submit power constraint flags.",
+      "runtimeEnv": "TU_PWR_CONSTRAINT_MODE",
+      "consumerKnob": "DM_VK_GPU_FLOOR",
+      "introducedIn": "pn3",
+      "notes": "Active in pn3; TU_PWR_CONSTRAINT_MODE defaults to 2 (context-only, omits per-submit KGSL_CMDBATCH_PWR_CONSTRAINT)."
+    },
+    "zeroSubmitPresent": {
+      "description": "Implements vk_device::copy_sync_payloads on KGSL so Android WSI present exports fences without an empty QueueSubmit2 round-trip.",
+      "runtimeEnv": null,
+      "consumerKnob": null,
+      "introducedIn": "pn1",
+      "notes": "Reduces present latency and KGSL ioctl overhead across all Adreno generations."
+    },
+    "hostPtrImport": {
+      "description": "Implements VK_EXT_external_memory_host over Android KGSL userptr import (IOCTL_KGSL_GPUOBJ_IMPORT with KGSL_USER_MEM_TYPE_ADDR).",
+      "runtimeEnv": "TU_HOST_PTR_IMPORT",
+      "consumerKnob": "DM_VK_GIDENT,DM_VK_RAWLOAD",
+      "introducedIn": "pn1",
+      "notes": "Backed by meta.json supportsHostPtrImport: true. Default enabled; disable with TU_HOST_PTR_IMPORT=0."
+    },
+    "oqBatchWfi": {
+      "description": "Batches occlusion-query counter barriers inside render passes until pass end or predication and fast-paths contiguous 32-bit partial copies.",
+      "runtimeEnv": "TU_OQ_WFI",
+      "consumerKnob": "supportsQueryWaitSkip",
+      "introducedIn": "pn1",
+      "notes": "Backed by meta.json supportsQueryWaitSkip: true. Default TU_OQ_WFI=0; mode 2 defers per-query WFI barriers."
+    },
+    "envCacheUuid": {
+      "description": "Mixes shader-affecting runtime env toggles (such as FD_DEV_FEATURES and TU_UBO_SUBVEC4_LDC) into tu_device_get_cache_uuid().",
+      "runtimeEnv": "FD_DEV_FEATURES,TU_UBO_SUBVEC4_LDC,TU_NOVS_PREAMBLE,TU_PWR_CONSTRAINT_MODE",
+      "consumerKnob": null,
+      "introducedIn": "pn3",
+      "notes": "Active in pn3; mixes runtime toggles into tu_device_get_cache_uuid() via BLAKE3."
+    },
+    "sysmemResolveSkip": {
+      "description": "Skips redundant GPU cache flushes at the end of dynamic-rendering sysmem passes that perform no resolves.",
+      "runtimeEnv": null,
+      "consumerKnob": null,
+      "introducedIn": "pn3",
+      "notes": "Not needed on Mesa 37685b9c3e: tu6_emit_sysmem_resolves already skips post-resolve flushes."
+    },
+    "autotuneHysteresis": {
+      "description": "Adds hysteresis and steady-state sampling throttling to the GMEM/SYSMEM render-mode autotuner.",
+      "runtimeEnv": "TU_AUTOTUNE_STEADY_DIV,TU_AUTOTUNE_HYSTERESIS_PCT",
+      "consumerKnob": null,
+      "introducedIn": "pn3",
+      "notes": "Active in pn3; defaults steady_div=8 and hysteresis_pct=5 across PROFILED and BANDWIDTH modes."
+    },
+    "lmkdHeapReserve": {
+      "description": "Reserves Vulkan heap budget before BO allocation and leaves RAM headroom to avoid Android LMKD kills on long sessions.",
+      "runtimeEnv": "TU_LMKD_HEADROOM_PCT",
+      "consumerKnob": null,
+      "introducedIn": "pn3",
+      "notes": "Active in pn3; caches MemAvailable for 100 ms and reserves 12% headroom by default."
+    },
+    "novsDefault": {
+      "description": "Defaults TU_NOVS_PREAMBLE to true at compile time (-DPEANUTS_TURNIP_NOVS=1) to skip vertex-shader early preambles.",
+      "runtimeEnv": "TU_NOVS_PREAMBLE",
+      "consumerKnob": null,
+      "introducedIn": "pn2",
+      "notes": "Only true in --novs packaged variants; always overridable at runtime via TU_NOVS_PREAMBLE=0 or 1."
+    },
+    "retiredTsCache": {
+      "description": "Caches retired KGSL GPU timestamps atomically with CAS invalidation to reduce redundant ioctl queries.",
+      "runtimeEnv": null,
+      "consumerKnob": null,
+      "introducedIn": "pn3",
+      "notes": "Active in pn3; lock-free monotonic kgsl_retired_ts[64] cache plus atomic kgsl_syncobj state."
+    },
+    "a7xxBrOnlyRb": {
+      "description": "Guards A7xx RB static config registers (0x8e00..0x8eff) with CP_COND_REG_EXEC(THREAD_MODE | BR) to avoid BV AHB bus errors.",
+      "runtimeEnv": null,
+      "consumerKnob": null,
+      "introducedIn": "pn1",
+      "notes": "Active on universal, a6xx-opt, a7xx-opt, and a7xx-pgo series; excluded from a8xx-gen8."
+    },
+    "a7xxSubvec4UboLdc": {
+      "description": "Splits divergent multi-component fragment-shader UBO LDC loads into scalar LDC instructions on Adreno 7xx.",
+      "runtimeEnv": "TU_UBO_SUBVEC4_LDC",
+      "consumerKnob": null,
+      "introducedIn": "pn1",
+      "notes": "Default enabled on A7xx FS; disable with TU_UBO_SUBVEC4_LDC=0. Excluded from a8xx-gen8."
+    },
+    "smallGmemSysmem": {
+      "description": "Defaults compact-GMEM Adreno parts (A710, A720, A722, A810, A812, A829) to sysmem rendering unless TU_DEBUG=gmem is set.",
+      "runtimeEnv": "TU_DEBUG",
+      "consumerKnob": null,
+      "introducedIn": "pn1",
+      "notes": "Avoids tile-binning stalls and GMEM flicker on small-GMEM silicon."
+    }
+  },
+  "targets": {
+    "universal": {
+      "description": "Single build covering Adreno 6xx, 7xx, and 8xx (API 31+).",
+      "capabilities": {
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": true,
+        "a7xxSubvec4UboLdc": true,
+        "smallGmemSysmem": true
+      }
+    },
+    "a6xx-opt": {
+      "description": "Optimized Adreno 6xx build (ARMv8.2+fp16+dotprod, API 31+).",
+      "capabilities": {
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": true,
+        "a7xxSubvec4UboLdc": true,
+        "smallGmemSysmem": true
+      }
+    },
+    "a7xx-opt": {
+      "description": "Tuned Adreno 7xx build (ARMv8.4+i8mm, API 31+).",
+      "capabilities": {
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": true,
+        "a7xxSubvec4UboLdc": true,
+        "smallGmemSysmem": true
+      }
+    },
+    "a7xx-pgo": {
+      "description": "Profile-guided Adreno 7xx build (Full LTO + .profdata, API 31+).",
+      "capabilities": {
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": true,
+        "a7xxSubvec4UboLdc": true,
+        "smallGmemSysmem": true
+      }
+    },
+    "a8xx-gen8": {
+      "description": "Dedicated Adreno 8xx build (ARMv8.6 no SVE/SVE2, API 34+).",
+      "capabilities": {
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": false,
+        "a7xxSubvec4UboLdc": false,
+        "smallGmemSysmem": true
+      }
+    }
+  }
+}

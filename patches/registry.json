@@ -1,0 +1,460 @@
+{
+  "schemaVersion": 1,
+  "seriesDir": "patches/series",
+  "patches": [
+    {
+      "id": "kgsl-power-constraint",
+      "path": "00-android-kgsl/0001-kgsl-power-constraint.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Requests KGSL_CONTEXT_PWR_CONSTRAINT in kgsl_submitqueue_new() with safe fallback to base flags when rejected by the kernel."
+    },
+    {
+      "id": "kgsl-zero-submit-present",
+      "path": "00-android-kgsl/0002-kgsl-zero-submit-present.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Implements vk_device::copy_sync_payloads on KGSL so Android WSI present exports fences without an empty QueueSubmit2 round-trip."
+    },
+    {
+      "id": "kgsl-host-ptr-import",
+      "path": "00-android-kgsl/0003-kgsl-host-ptr-import.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_HOST_PTR_IMPORT",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Adds VK_EXT_external_memory_host over KGSL userptr import (IOCTL_KGSL_GPUOBJ_IMPORT with KGSL_USER_MEM_TYPE_ADDR)."
+    },
+    {
+      "id": "android-gralloc-ubwc-guard",
+      "path": "00-android-kgsl/0004-android-gralloc-ubwc-guard.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Guards native_handle numFds bounds (1..3) in u_gralloc_fallback.c to prevent overflowing fds[3]."
+    },
+    {
+      "id": "kgsl-syncobj-merge-fastpath",
+      "path": "00-android-kgsl/0005-kgsl-syncobj-merge-fastpath.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Adds a 0/1-wait fast path in kgsl_syncobj_merge() to avoid loop setup and redundant syncobj resets."
+    },
+    {
+      "id": "a7xx-br-only-rb-regs",
+      "path": "10-chip-support/0001-a7xx-br-only-rb-regs.patch",
+      "category": "10-chip-support",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Restricts A7xx RB static config registers (0x8e00..0x8eff) and RB_CCU_CNTL init to the BR thread via CP_COND_REG_EXEC."
+    },
+    {
+      "id": "a7xx-divergent-ubo-subvec4-ldc",
+      "path": "10-chip-support/0002-a7xx-divergent-ubo-subvec4-ldc.patch",
+      "category": "10-chip-support",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx"
+      ],
+      "envToggle": "TU_UBO_SUBVEC4_LDC",
+      "affectsCacheUuid": true,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Splits divergent multi-component fragment-shader UBO LDC loads into scalar ldc instructions on Adreno 7xx."
+    },
+    {
+      "id": "small-gmem-sysmem-default",
+      "path": "10-chip-support/0003-small-gmem-sysmem-default.patch",
+      "category": "10-chip-support",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_DEBUG",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Defaults compact-GMEM Adreno parts (A710, A720, A722, A810, A812, A829) to sysmem rendering unless TU_DEBUG=gmem is set."
+    },
+    {
+      "id": "oq-batch-wfi-and-copy",
+      "path": "20-nvn-correctness/0001-oq-batch-wfi-and-copy.patch",
+      "category": "20-nvn-correctness",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_OQ_WFI",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Adds TU_OQ_WFI=2 batched render-pass occlusion-query barriers and fast-paths contiguous partial 32-bit OQ copies."
+    },
+    {
+      "id": "compute-state-dedup",
+      "path": "30-perf-cpu-mem/0001-compute-state-dedup.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Caches the last emitted compute shader state IB iova/size per command buffer and skips duplicate emits."
+    },
+    {
+      "id": "pcache-and-memory-trims",
+      "path": "30-perf-cpu-mem/0002-pcache-and-memory-trims.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Grows pipeline_suballoc default block size from 128 KiB to 1 MiB to cut DMA-heap BO allocation and import churn."
+    },
+    {
+      "id": "cmd-cs-initial-sizing",
+      "path": "30-perf-cpu-mem/0003-cmd-cs-initial-sizing.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Increases initial cmd->cs and draw_cs sizes to 64 KiB and sub_cs to 32 KiB to reduce mid-frame BO allocations."
+    },
+    {
+      "id": "android-pgo-flush-helper",
+      "path": "30-perf-cpu-mem/0004-android-pgo-flush-helper.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Guarded by PEANUTS_TURNIP_PGO_GEN: flushes LLVM profile counters safely on Android presents and device destroy without append duplication."
+    },
+    {
+      "id": "ir3-fewer-registers-vs-cs",
+      "path": "40-ir3-compiler/0001-ir3-fewer-registers-vs-cs.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Prioritizes register-pressure reduction in non-fragment shaders once live scalar count reaches 32; strictly excludes FS."
+    },
+    {
+      "id": "ir3-opt-max-iters-and-novs",
+      "path": "40-ir3-compiler/0002-ir3-opt-max-iters-and-novs.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "IR3_OPT_MAX_ITERS,TU_NOVS_PREAMBLE",
+      "affectsCacheUuid": true,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Exposes IR3_OPT_MAX_ITERS loop cap and TU_NOVS_PREAMBLE toggle (defaulting true under -DPEANUTS_TURNIP_NOVS=1)."
+    },
+    {
+      "id": "kgsl-context-only-pwr-constraint",
+      "path": "00-android-kgsl/0006-kgsl-context-only-pwr-constraint.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_PWR_CONSTRAINT_MODE",
+      "affectsCacheUuid": true,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Adds TU_PWR_CONSTRAINT_MODE (0=off, 1=context+per-submit, 2=context-only default) with safe fallback tracking on struct tu_queue."
+    },
+    {
+      "id": "kgsl-retired-ts-cache",
+      "path": "00-android-kgsl/0007-kgsl-retired-ts-cache-and-atomic-wait.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Adds lock-free monotonic kgsl_retired_ts[64] cache and atomic kgsl_syncobj::state accesses across wait, merge, and foreach."
+    },
+    {
+      "id": "tu-env-cache-uuid",
+      "path": "30-perf-cpu-mem/0005-cache-uuid-env-keying.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "FD_DEV_FEATURES,TU_UBO_SUBVEC4_LDC,TU_NOVS_PREAMBLE,TU_PWR_CONSTRAINT_MODE",
+      "affectsCacheUuid": true,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Mixes FD_DEV_FEATURES, TU_UBO_SUBVEC4_LDC, TU_NOVS_PREAMBLE, and TU_PWR_CONSTRAINT_MODE into tu_device_get_cache_uuid()."
+    },
+    {
+      "id": "tu-lmkd-heap-reserve",
+      "path": "00-android-kgsl/0008-kgsl-lmkd-heap-headroom.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_LMKD_HEADROOM_PCT",
+      "affectsCacheUuid": false,
+      "upstreamRef": "Mesa 6bdce2d3",
+      "risk": "medium",
+      "summary": "Caches MemAvailable for 100 ms and replaces hardcoded 0.9f headroom with TU_LMKD_HEADROOM_PCT (default 12, clamped 0..50)."
+    },
+    {
+      "id": "tu-autotune-hysteresis",
+      "path": "30-perf-cpu-mem/0006-autotune-hysteresis-and-throttle.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_AUTOTUNE_STEADY_DIV,TU_AUTOTUNE_HYSTERESIS_PCT",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Adds TU_AUTOTUNE_STEADY_DIV (default 8) and TU_AUTOTUNE_HYSTERESIS_PCT (default 5) deadband throttling to PROFILED and BANDWIDTH modes."
+    },
+    {
+      "id": "mesa-mr-43714-sysmem-resolve-skip",
+      "path": null,
+      "category": "30-perf-cpu-mem",
+      "status": "candidate",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !43714",
+      "risk": "medium",
+      "summary": "Candidate skip of redundant GPU cache flush at the end of dynamic-rendering sysmem passes without resolves."
+    },
+    {
+      "id": "mesa-mr-47740-shared-const-state",
+      "path": null,
+      "category": "30-perf-cpu-mem",
+      "status": "candidate",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47740",
+      "risk": "medium",
+      "summary": "Candidate shared shader constant state shrinking tu_graphics_pipeline from 11520 B to 2728 B."
+    },
+    {
+      "id": "mesa-mr-47371-lrz-sparse-mrt",
+      "path": null,
+      "category": "30-perf-cpu-mem",
+      "status": "candidate",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47371",
+      "risk": "medium",
+      "summary": "Candidate fix preserving hardware LRZ depth culling on sparse MRT render passes."
+    },
+    {
+      "id": "mesa-mr-47572-pipeline-suballoc-pool",
+      "path": null,
+      "category": "30-perf-cpu-mem",
+      "status": "candidate",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47572",
+      "risk": "medium",
+      "summary": "Candidate pipeline GPU memory suballocator pool reducing wasted GPU allocations and trimming churn."
+    },
+    {
+      "id": "mesa-mr-47732-mem-type-ordering",
+      "path": null,
+      "category": "30-perf-cpu-mem",
+      "status": "candidate",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47732",
+      "risk": "low",
+      "summary": "Candidate ordering of cached non-coherent before cached-coherent Vulkan memory types per spec."
+    },
+    {
+      "id": "mesa-mr-45752-a7xx-gen1-ir3-wa",
+      "path": null,
+      "category": "10-chip-support",
+      "status": "candidate",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": "MR !45752",
+      "risk": "medium",
+      "summary": "Candidate A7xx gen1 IR3 workarounds (FS-only descriptor prefetch, QCTDD07073560 early-preamble guard, alias.tex GPR reuse)."
+    },
+    {
+      "id": "mesa-mr-45973-a8xx-rgb10a2-alpha",
+      "path": null,
+      "category": "10-chip-support",
+      "status": "candidate",
+      "targets": [
+        "universal",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !45973",
+      "risk": "low",
+      "summary": "Candidate A8xx KGSL A2B10G10R10 2-bit alpha precision rescaling fix."
+    }
+  ]
+}

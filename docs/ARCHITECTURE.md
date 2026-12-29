@@ -105,3 +105,35 @@ peanuts-turnip/
 Always keep `DM_VK_CLASSIC_RP=0` (classic render passes off) when running
 Turnip in Peanuts Native, because Turnip natively accelerates dynamic
 rendering.
+
+## Three-Layer Extensible Architecture
+
+To scale driver updates across multiple Adreno generations and Mesa rebases
+without silent drift, the repo enforces three distinct layers:
+
+1. **Layer 1: Capability Contract (`config/capabilities.json`).**
+   Defines the versioned `peanutsContract: 1` schema mapping each driver
+   capability key to its runtime environment toggle, Peanuts Native `core-v2`
+   consumer knob, and release origin. `build/package.py` embeds both
+   `peanutsContract: 1` and each target's boolean `capabilities` map into
+   `meta.json` and `dist/manifest.json` while keeping the top-level
+   `schemaVersion: 1`, `supportsQueryWaitSkip: true`,
+   `supportsHostPtrImport: true`, and `libraryName: "vulkan.ad0xxx.so"` fields
+   unchanged.
+2. **Layer 2: Patch Registry and Integrity Gate (`patches/registry.json` +
+   `verify/contract_check.py`).**
+   Every patch under `patches/` is tracked with its lifecycle status
+   (`active` or `candidate`), target `.series` files, runtime `envToggle`,
+   `affectsCacheUuid` flag, upstream reference, and risk rating.
+   `verify/contract_check.py` runs in CI to guarantee that targets match
+   `config/capabilities.json`, active patches match the exact `.series` files
+   on disk, no stray `.patch` files exist, forbidden compiler flags are absent,
+   and all checked files stay LF-only.
+3. **Layer 3: Evidence Gate (`verify/bench_driver.py` + `verify/elf_audit.py`
+   + ABBA PGO loop).**
+   Before promoting any candidate patch or driver build, `verify/elf_audit.py`
+   verifies ELF/ZIP hygiene and `verify/bench_driver.py` compares Peanuts
+   Native runtime logs (`pace up to frame`, `pace cost`, `pace work`,
+   `pass ends`, `[RED]`, `GPU hang`, `CRASH`/`Fatal signal`, and
+   `MemAvailable`) using both matched-draw windows and median aggregation across
+   high-draw windows.

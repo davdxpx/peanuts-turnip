@@ -123,6 +123,9 @@ jobs:
           print("PASS: LICENSE, SPDX headers, config JSON, LF endings, dashes, and patch series OK.")
           PY
 
+      - name: Validate capability contract and patch registry
+        run: python3 verify/contract_check.py
+
       - name: Verify patch series apply cleanly against pinned Mesa commit
         run: |
           python3 - <<'PY'

@@ -25,13 +25,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = REPO_ROOT / "config"
 LOCK_FILE = CONFIG_DIR / "mesa.lock.json"
 TARGETS_FILE = CONFIG_DIR / "targets.json"
+CAPABILITIES_FILE = CONFIG_DIR / "capabilities.json"
 PROFILES_DIR = CONFIG_DIR / "profiles"
 
 MAX_META_BYTES = 4096
 MAX_NAME_LEN = 64
 DETERMINISTIC_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 DEFAULT_LICENSE = "GPL-3.0-only"
-DEFAULT_DRIVER_VERSION = "27.0.0-pn2"
+DEFAULT_DRIVER_VERSION = "27.0.0-pn3"
 
 TARGET_ALIASES = {
     "a6xx-opt": ("a6xx-opt", "standard-a6xx-a7xx"),
@@ -107,6 +108,27 @@ def collect_recommended_env(target: dict) -> dict[str, dict]:
     return out
 
 
+def load_capabilities(target_id: str, novs: bool) -> tuple[int, dict[str, bool]]:
+    """Load peanutsContract version and target capability flags with graceful fallback."""
+    if not CAPABILITIES_FILE.is_file():
+        return 1, {}
+    try:
+        data = load_json(CAPABILITIES_FILE)
+    except (OSError, json.JSONDecodeError):
+        return 1, {}
+    contract_ver = int(data.get("peanutsContract", 1))
+    target_entry = data.get("targets", {}).get(target_id)
+    if not isinstance(target_entry, dict):
+        return contract_ver, {}
+    raw_caps = target_entry.get("capabilities", {})
+    if not isinstance(raw_caps, dict):
+        return contract_ver, {}
+    caps = {str(k): bool(v) for k, v in raw_caps.items()}
+    if "novsDefault" in caps:
+        caps["novsDefault"] = bool(novs)
+    return contract_ver, caps
+
+
 def build_meta_json(
     target: dict,
     lock: dict,
@@ -120,8 +142,10 @@ def build_meta_json(
     """Serialize compact meta.json (< 4 KB)."""
     lib_name = lock["libName"]
     meta_name = build_meta_name(target, version, pgo_mode, novs)
+    contract_ver, target_caps = load_capabilities(target["id"], novs)
     meta = {
         "schemaVersion": 1,
+        "peanutsContract": contract_ver,
         "name": meta_name,
         "description": target["description"][:200],
         "author": "davdxpx (peanuts-turnip)",
@@ -132,6 +156,7 @@ def build_meta_json(
         "libraryName": lib_name,
         "supportsQueryWaitSkip": True,
         "supportsHostPtrImport": True,
+        "capabilities": target_caps,
         "tuBuildId": tu_build_id,
         "mesaCommit": mesa_commit,
         "target": target["id"],
@@ -219,9 +244,20 @@ def update_manifest(
     if pgo_mode != "off":
         entry_id += f"-pgo-{pgo_mode}"
 
+    contract_ver, target_caps = load_capabilities(target["id"], novs)
+    manifest_caps = {
+        "supportsQueryWaitSkip": True,
+        "supportsHostPtrImport": True,
+        "pageAligned16k": True,
+        "staticLibcxx": True,
+        "strictIeeeFp": True,
+    }
+    manifest_caps.update(target_caps)
+
     entry = {
         "id": entry_id,
         "target": target["id"],
+        "peanutsContract": contract_ver,
         "name": meta["name"],
         "file": zip_path.name,
         "vendor": "Mesa",
@@ -237,13 +273,7 @@ def update_manifest(
         "tuBuildId": tu_build_id,
         "pgoMode": pgo_mode,
         "novs": novs,
-        "capabilities": {
-            "supportsQueryWaitSkip": True,
-            "supportsHostPtrImport": True,
-            "pageAligned16k": True,
-            "staticLibcxx": True,
-            "strictIeeeFp": True,
-        },
+        "capabilities": manifest_caps,
         "recommendedEnv": collect_recommended_env(target),
     }
 
