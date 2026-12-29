@@ -1,0 +1,32 @@
+Subject: tu/kgsl: add 0/1-wait fast path to kgsl_syncobj_merge
+SPDX-License-Identifier: GPL-3.0-only
+
+Skip loop initialization and redundant syncobj resets when merging zero
+or one KGSL syncobj.
+
+---
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index dcd675a..45e92a0 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -1221,6 +1221,20 @@ kgsl_syncobj_merge(struct tu_device *device,
+                    uint32_t count,
+                    struct kgsl_syncobj *out)
+ {
++   if (count == 0) {
++      kgsl_syncobj_init(out, true);
++      return VK_SUCCESS;
++   }
++   if (count == 1) {
++      const struct kgsl_syncobj *sync = syncobjs[0];
++      if (sync->state == KGSL_SYNCOBJ_STATE_SIGNALED ||
++          sync->state == KGSL_SYNCOBJ_STATE_UNSIGNALED) {
++         kgsl_syncobj_init(out, sync->state == KGSL_SYNCOBJ_STATE_SIGNALED);
++         return VK_SUCCESS;
++      }
++      return kgsl_syncobj_dup(device, sync, out);
++   }
++
+    struct kgsl_syncobj ret;
+    kgsl_syncobj_init(&ret, true);
+    VkResult result = VK_SUCCESS;

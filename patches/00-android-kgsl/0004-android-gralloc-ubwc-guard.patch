@@ -1,0 +1,22 @@
+Subject: u_gralloc/fallback: guard native_handle numFds bounds
+SPDX-License-Identifier: GPL-3.0-only
+
+Upstream already guards numInts >= 2 before reading the QCOM UBWC metadata
+word. Add a numFds range check in get_native_buffer_fds so unusual handles
+with more than three fds cannot overflow fds[3].
+
+---
+diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
+index 44fb32d..2170388 100644
+--- a/src/util/u_gralloc/u_gralloc_fallback.c
++++ b/src/util/u_gralloc/u_gralloc_fallback.c
+@@ -35,6 +35,9 @@ get_native_buffer_fds(const native_handle_t *handle, int fds[3])
+     * to be first. Access it directly to avoid a dependency on specific
+     * gralloc versions.
+     */
++   if (handle->numFds <= 0 || handle->numFds > 3)
++      return 0;
++
+    for (int i = 0; i < handle->numFds; i++)
+       fds[i] = handle->data[i];
+ 
