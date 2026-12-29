@@ -1,0 +1,158 @@
+Subject: tu: flush LLVM PGO counters safely on Android without binary ID crash
+SPDX-License-Identifier: GPL-3.0-only
+
+Android can terminate the game process without running atexit() handlers,
+leaving LLVM_PROFILE_FILE as a 0-byte .profraw file during PGO training.
+Add a guarded helper compiled only when PEANUTS_TURNIP_PGO_GEN is defined
+that calls __llvm_profile_write_file() on present 60, every 300 presents,
+and on tu_DestroyDevice() (only after at least one present, so probe
+devices do not perform needless I/O). Wrap both QueuePresentKHR and
+QueueSignalReleaseImageANDROID with an atomic counter and single-writer
+guard.
+
+Truncate the resolved LLVM_PROFILE_FILE path before repeat flushes so
+LLVM's "ab" open mode does not append duplicate snapshots (or double
+merged counters when %m is used). LLVM's __llvm_write_binary_ids crash
+after patchelf --set-soname is handled by -Wl,--wrap=__llvm_write_binary_ids
+in build/build.py (pgo_binary_id_wrap.c).
+
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index d735338..a0add39 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -9,6 +9,11 @@
+ 
+ #include "tu_device.h"
+ 
++#ifdef PEANUTS_TURNIP_PGO_GEN
++#include <stdlib.h>
++#include <unistd.h>
++#endif
++
+ #ifdef MAJOR_IN_MKDEV
+ #include <sys/mkdev.h>
+ #endif
+@@ -2872,6 +2877,83 @@ tu_device_destroy_mutexes(struct tu_device *device)
+    }
+ }
+ 
++#ifdef PEANUTS_TURNIP_PGO_GEN
++extern "C" int __llvm_profile_write_file(void) __attribute__((weak));
++extern "C" const char *__llvm_profile_get_filename(void) __attribute__((weak));
++
++static uint32_t tu_pgo_present_count = 0;
++static int32_t tu_pgo_flushing = 0;
++static int32_t tu_pgo_flushed_once = 0;
++static PFN_vkQueuePresentKHR tu_pgo_orig_queue_present = NULL;
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++static PFN_vkQueueSignalReleaseImageANDROID tu_pgo_orig_signal_release_android = NULL;
++#endif
++
++static __attribute__((noinline)) void
++tu_pgo_maybe_flush(bool force)
++{
++   if (!__llvm_profile_write_file)
++      return;
++
++   if (force) {
++      if (p_atomic_read(&tu_pgo_present_count) == 0)
++         return;
++   } else {
++      uint32_t n = p_atomic_inc_return(&tu_pgo_present_count);
++      if (n != 60 && (n % 300) != 0)
++         return;
++   }
++
++   if (p_atomic_cmpxchg(&tu_pgo_flushing, 0, 1) != 0)
++      return;
++
++   /* writeFile() in LLVM 19 opens LLVM_PROFILE_FILE with "ab" when %m is not
++    * set (and merges into existing files when %m is set). Truncate on repeat
++    * flushes so the file holds one snapshot instead of appending duplicates
++    * or doubling in-memory counters across flushes.
++    */
++   if (p_atomic_read(&tu_pgo_flushed_once) && __llvm_profile_get_filename) {
++      const char *path = __llvm_profile_get_filename();
++      if (path && path[0] != '\0') {
++         (void)truncate(path, 0);
++         free((void *)path);
++      }
++   }
++
++   if (__llvm_profile_write_file() == 0)
++      p_atomic_set(&tu_pgo_flushed_once, 1);
++   p_atomic_set(&tu_pgo_flushing, 0);
++}
++
++static VKAPI_ATTR VkResult VKAPI_CALL
++tu_pgo_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo)
++{
++   PFN_vkQueuePresentKHR orig =
++      __atomic_load_n(&tu_pgo_orig_queue_present, __ATOMIC_ACQUIRE);
++   VkResult result = orig ? orig(queue, pPresentInfo) : VK_ERROR_DEVICE_LOST;
++   tu_pgo_maybe_flush(false);
++   return result;
++}
++
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++static VKAPI_ATTR VkResult VKAPI_CALL
++tu_pgo_QueueSignalReleaseImageANDROID(VkQueue queue,
++                                      uint32_t waitSemaphoreCount,
++                                      const VkSemaphore *pWaitSemaphores,
++                                      VkImage image,
++                                      int *pNativeFenceFd)
++{
++   PFN_vkQueueSignalReleaseImageANDROID orig =
++      __atomic_load_n(&tu_pgo_orig_signal_release_android, __ATOMIC_ACQUIRE);
++   VkResult result = orig
++      ? orig(queue, waitSemaphoreCount, pWaitSemaphores, image, pNativeFenceFd)
++      : VK_ERROR_DEVICE_LOST;
++   tu_pgo_maybe_flush(false);
++   return result;
++}
++#endif
++#endif /* PEANUTS_TURNIP_PGO_GEN */
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+                 const VkDeviceCreateInfo *pCreateInfo,
+@@ -2954,6 +3036,27 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+                                "vk_device_init failed");
+    }
+ 
++#ifdef PEANUTS_TURNIP_PGO_GEN
++   if (device->vk.dispatch_table.QueuePresentKHR &&
++       device->vk.dispatch_table.QueuePresentKHR != tu_pgo_QueuePresentKHR) {
++      __atomic_store_n(&tu_pgo_orig_queue_present,
++                       device->vk.dispatch_table.QueuePresentKHR,
++                       __ATOMIC_RELEASE);
++      device->vk.dispatch_table.QueuePresentKHR = tu_pgo_QueuePresentKHR;
++   }
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++   if (device->vk.dispatch_table.QueueSignalReleaseImageANDROID &&
++       device->vk.dispatch_table.QueueSignalReleaseImageANDROID !=
++          tu_pgo_QueueSignalReleaseImageANDROID) {
++      __atomic_store_n(&tu_pgo_orig_signal_release_android,
++                       device->vk.dispatch_table.QueueSignalReleaseImageANDROID,
++                       __ATOMIC_RELEASE);
++      device->vk.dispatch_table.QueueSignalReleaseImageANDROID =
++         tu_pgo_QueueSignalReleaseImageANDROID;
++   }
++#endif
++#endif
++
+    device->instance = physical_device->instance;
+    device->physical_device = physical_device;
+    device->device_idx = device->physical_device->device_count++;
+@@ -3395,6 +3498,10 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+    if (!device)
+       return;
+ 
++#ifdef PEANUTS_TURNIP_PGO_GEN
++   tu_pgo_maybe_flush(true);
++#endif
++
+    tu_memory_trace_finish(device);
+ 
+    if (FD_RD_DUMP(ENABLE))
