@@ -1,0 +1,68 @@
+Subject: ir3: add IR3_OPT_MAX_ITERS and TU_NOVS_PREAMBLE toggles
+SPDX-License-Identifier: GPL-3.0-only
+
+Allow capping ir3_optimize_loop iterations via IR3_OPT_MAX_ITERS (default
+0 = unlimited) and disabling vertex-shader early preamble via
+TU_NOVS_PREAMBLE=1 (defaulting to true when compiled with
+-DPEANUTS_TURNIP_NOVS=1).
+
+---
+diff --git a/src/freedreno/ir3/ir3_legalize.c b/src/freedreno/ir3/ir3_legalize.c
+index 8abf997..f41a2b1 100644
+--- a/src/freedreno/ir3/ir3_legalize.c
++++ b/src/freedreno/ir3/ir3_legalize.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "util/ralloc.h"
++#include "util/u_debug.h"
+ #include "util/u_math.h"
+ 
+ #include "ir3.h"
+@@ -2603,10 +2604,20 @@ ir3_legalize(struct ir3 *ir, struct ir3_shader_variant *so, int *max_bary,
+       }
+    }
+ 
++#ifdef PEANUTS_TURNIP_NOVS
++   const bool novs_default = true;
++#else
++   const bool novs_default = false;
++#endif
++   static int novs_preamble = -1;
++   if (novs_preamble == -1)
++      novs_preamble = debug_get_bool_option("TU_NOVS_PREAMBLE", novs_default);
++
+    so->early_preamble = can_speculate_preamble && has_preamble && !gpr_in_preamble &&
+       !pred_in_preamble &&
+       ir->compiler->info->props.has_early_preamble &&
+-      !(ir3_shader_debug & IR3_DBG_NOEARLYPREAMBLE);
++      !(ir3_shader_debug & IR3_DBG_NOEARLYPREAMBLE) &&
++      !(novs_preamble && so->type == MESA_SHADER_VERTEX);
+ 
+    if (relative_in_preamble && so->early_preamble &&
+        IR3_QUIRK(ctx->compiler, QCTDD10789828_no_a0_ep))
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 6cc08f0..2d6af93 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -314,6 +314,10 @@ ir3_optimize_loop(struct ir3_compiler *compiler,
+    unsigned lower_flrp = (s->options->lower_flrp16 ? 16 : 0) |
+                          (s->options->lower_flrp32 ? 32 : 0) |
+                          (s->options->lower_flrp64 ? 64 : 0);
++   static int max_iters = -1;
++   if (max_iters == -1)
++      max_iters = debug_get_num_option("IR3_OPT_MAX_ITERS", 0);
++   int iter = 0;
+ 
+    do {
+       progress = false;
+@@ -410,7 +414,8 @@ ir3_optimize_loop(struct ir3_compiler *compiler,
+       progress |= OPT(s, nir_opt_remove_phis);
+       progress |= OPT(s, nir_opt_undef);
+       did_progress |= progress;
+-   } while (progress);
++      iter++;
++   } while (progress && (max_iters <= 0 || iter < max_iters));
+ 
+    OPT(s, nir_lower_var_copies);
+    return did_progress;
