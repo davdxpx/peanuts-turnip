@@ -1,0 +1,29 @@
+Subject: tu: default small-GMEM A7xx/A8xx parts to sysmem rendering
+SPDX-License-Identifier: GPL-3.0-only
+
+Default A710, A720, A722, A810, A812, and A829 to sysmem rendering unless
+TU_DEBUG=gmem is requested.
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index febf0fa..0c8166f 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -1568,6 +1568,17 @@ use_sysmem_rendering(struct tu_cmd_buffer *cmd,
+       return false;
+    }
+ 
++   uint32_t chip_id = cmd->device->physical_device->dev_id.chip_id & 0xffffffffu;
++   if (chip_id == 0x07010000u || /* A710 */
++       chip_id == 0x43020000u || /* A720 */
++       chip_id == 0x43020100u || /* A722 */
++       chip_id == 0x44010000u || /* A810 */
++       chip_id == 0x44010200u || /* A812 */
++       chip_id == 0x44030a20u) { /* A829 */
++      cmd->state.rp.force_render_mode_reason = "Small-GMEM sysmem default";
++      return true;
++   }
++
+    /* This is a case where it's better to avoid GMEM, too many tiles but no HW binning possible. */
+    if (!vsc->binning_possible && vsc->binning_useful) {
+       cmd->state.rp.force_render_mode_reason =
