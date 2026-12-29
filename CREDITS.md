@@ -69,6 +69,7 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   (Mesa issue `#17166`) and driver compatibility engineering.
 - **The412Banner** - Adreno 850 half-register sample positions, draw parameter
   fixes and compatibility triage.
+- **NarYuki (Droidmony, MIT)** - Test of the Adreno 845 entry on a real phone.
 - **DeadmanDog, maxjivi05, misakayuuki** - Adreno 845/850 shader core
   workarounds, found on real devices.
 - **Gustash** - LRZ control reset on Adreno 8xx.

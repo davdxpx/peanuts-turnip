@@ -1,0 +1,437 @@
+Subject: tu,ir3: read draw parameters from registers on Adreno 845 and 850
+SPDX-License-Identifier: GPL-3.0-only
+
+The CP of these GPUs no longer writes base vertex, base instance and draw
+index of an indirect draw to the shader constants, so shaders read old values
+and objects go missing or land in the wrong place. The proprietary driver names
+vertex shader registers in VFD register 0xa00a, and the hardware fills them for
+CP_DRAW_INDIRECT_MULTI. Do the same.
+
+The hardware does not fill them for direct draws. Send a direct draw as an
+indirect one with its arguments in command memory when the vertex shader reads
+one of the three values. It takes the same path as vkCmdDrawIndirect(), so the
+next direct draw sets its vertex and instance offset again. All other draws and
+all other GPUs stay as they are.
+
+FD_DEV_FEATURES=has_draw_param_regs=0 turns it off.
+
+Found on an Adreno 850 by The412Banner (Banners-Turnip, GPL-3.0). Checked here
+only on a simulated Adreno 845 (Mesa's drm-shim): shaders compile, and the
+recorded packets carry the right arguments.
+
+---
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index b5cc6f0..1a09151 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -557,6 +557,13 @@ struct fd_dev_info {
+        */
+       bool has_a850_shader_quirks;
+ 
++      /* The CP does not write base vertex, base instance and draw index of an
++       * indirect draw to the constants at DST_OFF anymore. The VFD puts them
++       * into the registers named in VFD_DRAW_PARAM_REGID (0xa00a) instead, and
++       * only for CP_DRAW_INDIRECT_MULTI. FD_DEV_FEATURES can turn it off.
++       */
++      bool has_draw_param_regs;
++
+       /* Whether the device supports the image processing opcode */
+       bool has_image_processing;
+ 
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 9a4d999..5a1b21b 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1766,6 +1766,7 @@ add_gpus([
+          GPUProps(
+             shading_rate_matches_vk = True,
+             has_a850_shader_quirks = True,
++            has_draw_param_regs = True,
+          )],
+         gmem_size = 12 * 1024 * 1024,
+         num_ccu = 6,
+@@ -1791,6 +1792,7 @@ add_gpus([
+          GPUProps(
+             shading_rate_matches_vk = True,
+             has_a850_shader_quirks = True,
++            has_draw_param_regs = True,
+          )],
+         gmem_size = 18 * 1024 * 1024,
+         num_ccu = 6,
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index 765741f..01267d3 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -3205,18 +3205,36 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
+       break;
+    case nir_intrinsic_load_base_vertex:
+    case nir_intrinsic_load_first_vertex:
++      if (ir3_is_draw_param_reg(ctx->compiler, ctx->so->type, intr->intrinsic)) {
++         if (!ctx->base_vertex)
++            ctx->base_vertex = create_sysval_input(ctx, SYSTEM_VALUE_BASE_VERTEX, 0x1);
++         dst[0] = ctx->base_vertex;
++         break;
++      }
+       dst[0] = create_driver_param(ctx, IR3_DP_VS(vtxid_base));
+       break;
+    case nir_intrinsic_load_is_indexed_draw:
+       dst[0] = create_driver_param(ctx, IR3_DP_VS(is_indexed_draw));
+       break;
+    case nir_intrinsic_load_draw_id:
++      if (ir3_is_draw_param_reg(ctx->compiler, ctx->so->type, intr->intrinsic)) {
++         if (!ctx->draw_id)
++            ctx->draw_id = create_sysval_input(ctx, SYSTEM_VALUE_DRAW_ID, 0x1);
++         dst[0] = ctx->draw_id;
++         break;
++      }
+       dst[0] = create_driver_param(ctx, IR3_DP_VS(draw_id));
+       break;
+    case nir_intrinsic_load_draw_id_offset_ir3:
+       dst[0] = create_driver_param(ctx, IR3_DP_VS(draw_id_offset));
+       break;
+    case nir_intrinsic_load_base_instance:
++      if (ir3_is_draw_param_reg(ctx->compiler, ctx->so->type, intr->intrinsic)) {
++         if (!ctx->base_instance)
++            ctx->base_instance = create_sysval_input(ctx, SYSTEM_VALUE_BASE_INSTANCE, 0x1);
++         dst[0] = ctx->base_instance;
++         break;
++      }
+       dst[0] = create_driver_param(ctx, IR3_DP_VS(instid_base));
+       break;
+    case nir_intrinsic_load_view_index: {
+@@ -3227,7 +3245,7 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
+        * and the hardware view-broadcast path is used) must read the
+        * SYSTEM_VALUE_VIEW_INDEX sysval instead.
+        */
+-      if (ir3_get_driver_param_info(ctx->s, &ctx->so->key, intr, &param_info)) {
++      if (ir3_get_driver_param_info(ctx->compiler, ctx->s, &ctx->so->key, intr, &param_info)) {
+          dst[0] = create_driver_param(ctx, param_info.offset);
+       } else {
+          if (!ctx->view_index) {
+diff --git a/src/freedreno/ir3/ir3_context.h b/src/freedreno/ir3/ir3_context.h
+index 093215d..7088a40 100644
+--- a/src/freedreno/ir3/ir3_context.h
++++ b/src/freedreno/ir3/ir3_context.h
+@@ -68,6 +68,8 @@ struct ir3_context {
+ 
+    /* For vertex shaders, keep track of the system values sources */
+    struct ir3_instruction *vertex_id, *instance_id, *view_index;
++   /* has_draw_param_regs */
++   struct ir3_instruction *base_vertex, *base_instance, *draw_id;
+ 
+    /* For fragment shaders: */
+    struct ir3_instruction *samp_id, *samp_mask_in;
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index be6669b..22e4e5c 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -1845,12 +1845,16 @@ ir3_nir_lower_variant(struct ir3_shader_variant *so,
+ }
+ 
+ bool
+-ir3_get_driver_param_info(const nir_shader *shader,
++ir3_get_driver_param_info(const struct ir3_compiler *compiler,
++                          const nir_shader *shader,
+                           const struct ir3_shader_key *key,
+                           nir_intrinsic_instr *intr,
+                           struct driver_param_info *param_info)
+ {
+    param_info->extra_size = 0;
++   if (ir3_is_draw_param_reg(compiler, shader->info.stage, intr->intrinsic))
++      return false;
++
+    switch (intr->intrinsic) {
+    case nir_intrinsic_load_base_workgroup_id:
+       param_info->offset = IR3_DP_CS(base_group_x);
+@@ -1963,7 +1967,7 @@ ir3_nir_scan_driver_consts(struct ir3_compiler *compiler, nir_shader *shader,
+             nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+ 
+             struct driver_param_info param_info;
+-            if (ir3_get_driver_param_info(shader, key, intr, &param_info)) {
++            if (ir3_get_driver_param_info(compiler, shader, key, intr, &param_info)) {
+                num_driver_params =
+                   MAX2(num_driver_params,
+                        param_info.offset + param_info.extra_size +
+diff --git a/src/freedreno/ir3/ir3_nir.h b/src/freedreno/ir3/ir3_nir.h
+index 5a22ee2..e2a7c54 100644
+--- a/src/freedreno/ir3/ir3_nir.h
++++ b/src/freedreno/ir3/ir3_nir.h
+@@ -147,12 +147,26 @@ nir_def *ir3_rematerialize_def_for_preamble(nir_builder *b, nir_def *def,
+                                             struct set *instr_set,
+                                             nir_def **preamble_defs);
+ 
++/* Draw parameters that arrive in vertex shader registers, not in constants. */
++static inline bool
++ir3_is_draw_param_reg(const struct ir3_compiler *compiler,
++                      mesa_shader_stage stage, nir_intrinsic_op op)
++{
++   return compiler->info->props.has_draw_param_regs &&
++          stage == MESA_SHADER_VERTEX &&
++          (op == nir_intrinsic_load_base_vertex ||
++           op == nir_intrinsic_load_first_vertex ||
++           op == nir_intrinsic_load_base_instance ||
++           op == nir_intrinsic_load_draw_id);
++}
++
+ struct driver_param_info {
+    uint32_t offset;
+    uint32_t extra_size;
+ };
+ 
+-bool ir3_get_driver_param_info(const nir_shader *shader,
++bool ir3_get_driver_param_info(const struct ir3_compiler *compiler,
++                               const nir_shader *shader,
+                                const struct ir3_shader_key *key,
+                                nir_intrinsic_instr *intr,
+                                struct driver_param_info *param_info);
+diff --git a/src/freedreno/ir3/ir3_nir_lower_driver_params_to_ubo.c b/src/freedreno/ir3/ir3_nir_lower_driver_params_to_ubo.c
+index e94ee9d..e220005 100644
+--- a/src/freedreno/ir3/ir3_nir_lower_driver_params_to_ubo.c
++++ b/src/freedreno/ir3/ir3_nir_lower_driver_params_to_ubo.c
+@@ -83,7 +83,7 @@ lower_driver_param_to_ubo(nir_builder *b, nir_intrinsic_instr *intr, void *in)
+       break;
+    default: {
+       struct driver_param_info param_info;
+-      if (!ir3_get_driver_param_info(b->shader, &v->key, intr, &param_info))
++      if (!ir3_get_driver_param_info(v->compiler, b->shader, &v->key, intr, &param_info))
+          return false;
+ 
+       /* VS is a bit special because SQE patches in draw_id/base_vertex/
+diff --git a/src/freedreno/ir3/ir3_nir_opt_preamble.c b/src/freedreno/ir3/ir3_nir_opt_preamble.c
+index 404f3f6..ba094a0 100644
+--- a/src/freedreno/ir3/ir3_nir_opt_preamble.c
++++ b/src/freedreno/ir3/ir3_nir_opt_preamble.c
+@@ -354,7 +354,9 @@ ir3_nir_opt_preamble(nir_shader *nir, struct ir3_shader_variant *v)
+       return false;
+ 
+    nir_opt_preamble_options options = {
+-      .drawid_uniform = true,
++      /* The registers are not set yet while the preamble runs. */
++      .drawid_uniform = !(v->compiler->info->props.has_draw_param_regs &&
++                          nir->info.stage == MESA_SHADER_VERTEX),
+       .subgroup_size_uniform = true,
+       .load_workgroup_size_allowed = true,
+       .def_size = def_size,
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index ee1af71..c5a0def 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9571,6 +9571,74 @@ tu6_emit_empty_vs_params(struct tu_cmd_buffer *cmd)
+    cmd->state.last_vs_params.empty = true;
+ }
+ 
++/* With has_draw_param_regs the CP writes nothing useful at DST_OFF. */
++static uint32_t
++tu_packet_dst_off(struct tu_cmd_buffer *cmd, uint32_t dst_off)
++{
++   return cmd->device->physical_device->info->props.has_draw_param_regs ? 0 : dst_off;
++}
++
++/* Whether the vertex shader reads a draw parameter that the hardware fills in
++ * for CP_DRAW_INDIRECT_MULTI only, see has_draw_param_regs.
++ */
++static bool
++tu_draw_needs_param_regs(struct tu_cmd_buffer *cmd)
++{
++   if (likely(!cmd->device->physical_device->info->props.has_draw_param_regs))
++      return false;
++
++   const struct ir3_shader_variant *vs =
++      cmd->state.shaders[MESA_SHADER_VERTEX]->variant;
++   return vs &&
++          (VALIDREG(ir3_find_sysval_regid(vs, SYSTEM_VALUE_BASE_VERTEX)) ||
++           VALIDREG(ir3_find_sysval_regid(vs, SYSTEM_VALUE_BASE_INSTANCE)) ||
++           VALIDREG(ir3_find_sysval_regid(vs, SYSTEM_VALUE_DRAW_ID)));
++}
++
++/* A direct draw sent as an indirect one with its arguments in command memory.
++ * This keeps the state of tu_CmdDraw*Indirect(), so the next direct draw knows
++ * that VFD_INDEX_OFFSET and VFD_INSTANCE_START_OFFSET changed.
++ */
++template <chip CHIP>
++static void
++tu_draw_direct_as_indirect(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
++                           const uint32_t *args, uint32_t args_count,
++                           uint32_t draw_id, bool first)
++{
++   const bool indexed = args_count == 5;
++   struct tu_cs_memory mem;
++
++   tu_cs_set_writeable(&cmd->sub_cs, true);
++   VkResult result = tu_cs_alloc(&cmd->sub_cs, 2, 4, &mem);
++   tu_cs_set_writeable(&cmd->sub_cs, false);
++   if (result != VK_SUCCESS) {
++      vk_command_buffer_set_error(&cmd->vk, result);
++      return;
++   }
++   memcpy(mem.map, args, args_count * sizeof(uint32_t));
++
++   if (first) {
++      tu6_emit_empty_vs_params<CHIP>(cmd);
++      tu6_draw_common<CHIP>(cmd, cs, indexed, 0);
++   }
++
++   /* The hardware counts from 0 in every packet, the rest is in the params. */
++   if (vs_params_offset(cmd))
++      tu6_emit_vs_params<CHIP>(cmd, cs, 0, 0, 0, draw_id, true);
++
++   tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, indexed ? 9 : 6);
++   tu_cs_emit(cs, tu_draw_initiator(cmd, indexed ? DI_SRC_SEL_DMA : DI_SRC_SEL_AUTO_INDEX));
++   tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(indexed ? INDIRECT_OP_INDEXED : INDIRECT_OP_NORMAL) |
++                  A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(0));
++   tu_cs_emit(cs, 1);
++   if (indexed) {
++      tu_cs_emit_qw(cs, cmd->state.index_va);
++      tu_cs_emit(cs, cmd->state.max_index_count);
++   }
++   tu_cs_emit_qw(cs, mem.iova);
++   tu_cs_emit(cs, args_count * sizeof(uint32_t));
++}
++
+ template <chip CHIP>
+ VKAPI_ATTR void VKAPI_CALL
+ tu_CmdDraw(VkCommandBuffer commandBuffer,
+@@ -9582,6 +9650,13 @@ tu_CmdDraw(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+    struct tu_cs *cs = &cmd->draw_cs;
+ 
++   if (unlikely(tu_draw_needs_param_regs(cmd))) {
++      const uint32_t args[] = { vertexCount, instanceCount, firstVertex, firstInstance };
++      tu_draw_direct_as_indirect<CHIP>(cmd, cs, args, ARRAY_SIZE(args), 0, true);
++      trace_end_draw(&cmd->rp_trace, cs);
++      return;
++   }
++
+    tu6_emit_vs_params<CHIP>(cmd, NULL, 0, firstVertex, firstInstance);
+ 
+    tu6_draw_common<CHIP>(cmd, cs, false, vertexCount);
+@@ -9620,8 +9695,16 @@ tu_CmdDrawMultiEXT(VkCommandBuffer commandBuffer,
+       }
+    }
+ 
++   const bool param_regs = tu_draw_needs_param_regs(cmd);
+    uint32_t i = 0;
+    vk_foreach_multi_draw(draw, i, pVertexInfo, drawCount, stride) {
++      if (unlikely(param_regs)) {
++         const uint32_t args[] = { draw->vertexCount, instanceCount,
++                                   draw->firstVertex, firstInstance };
++         tu_draw_direct_as_indirect<CHIP>(cmd, cs, args, ARRAY_SIZE(args), i, i == 0);
++         continue;
++      }
++
+       tu6_emit_vs_params<CHIP>(cmd, NULL, i, draw->firstVertex, firstInstance);
+ 
+       if (i == 0)
+@@ -9656,6 +9739,14 @@ tu_CmdDrawIndexed(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+    struct tu_cs *cs = &cmd->draw_cs;
+ 
++   if (unlikely(tu_draw_needs_param_regs(cmd))) {
++      const uint32_t args[] = { indexCount, instanceCount, firstIndex,
++                                (uint32_t) vertexOffset, firstInstance };
++      tu_draw_direct_as_indirect<CHIP>(cmd, cs, args, ARRAY_SIZE(args), 0, true);
++      trace_end_draw(&cmd->rp_trace, cs);
++      return;
++   }
++
+    tu6_emit_vs_params<CHIP>(cmd, NULL, 0, vertexOffset, firstInstance);
+ 
+    tu6_draw_common<CHIP>(cmd, cs, true, indexCount);
+@@ -9698,9 +9789,17 @@ tu_CmdDrawMultiIndexedEXT(VkCommandBuffer commandBuffer,
+       }
+    }
+ 
++   const bool param_regs = tu_draw_needs_param_regs(cmd);
+    uint32_t i = 0;
+    vk_foreach_multi_draw_indexed(draw, i, pIndexInfo, drawCount, stride) {
+       int32_t vertexOffset = pVertexOffset ? *pVertexOffset : draw->vertexOffset;
++      if (unlikely(param_regs)) {
++         const uint32_t args[] = { draw->indexCount, instanceCount, draw->firstIndex,
++                                   (uint32_t) vertexOffset, firstInstance };
++         tu_draw_direct_as_indirect<CHIP>(cmd, cs, args, ARRAY_SIZE(args), i, i == 0);
++         continue;
++      }
++
+       tu6_emit_vs_params<CHIP>(cmd, NULL, i, vertexOffset, firstInstance);
+ 
+       if (i == 0)
+@@ -9819,7 +9918,7 @@ tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
+       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 6);
+       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
+       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_NORMAL) |
+-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
++                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_packet_dst_off(cmd, dst_off)));
+       tu_cs_emit(cs, chunk);
+       tu_cs_emit_qw(cs, indirect_va);
+       tu_cs_emit(cs, stride);
+@@ -9880,7 +9979,7 @@ tu_CmdDrawIndexedIndirect(VkCommandBuffer commandBuffer,
+       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 9);
+       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
+       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_INDEXED) |
+-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
++                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_packet_dst_off(cmd, dst_off)));
+       tu_cs_emit(cs, chunk);
+       tu_cs_emit_qw(cs, cmd->state.index_va);
+       tu_cs_emit(cs, cmd->state.max_index_count);
+@@ -9984,7 +10083,7 @@ tu6_emit_indirect_count_split(struct tu_cmd_buffer *cmd,
+       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, indexed ? 11 : 8);
+       tu_cs_emit(cs, draw_initiator);
+       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(opcode) |
+-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
++                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_packet_dst_off(cmd, dst_off)));
+       tu_cs_emit(cs, limit);
+       if (indexed) {
+          tu_cs_emit_qw(cs, cmd->state.index_va);
+@@ -10041,7 +10140,7 @@ tu_CmdDrawIndirectCount(VkCommandBuffer commandBuffer,
+       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 8);
+       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
+       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_INDIRECT_COUNT) |
+-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
++                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_packet_dst_off(cmd, dst_off)));
+       tu_cs_emit(cs, drawCount);
+       tu_cs_emit_qw(cs, indirect_va);
+       tu_cs_emit_qw(cs, count_va);
+@@ -10092,7 +10191,7 @@ tu_CmdDrawIndexedIndirectCount(VkCommandBuffer commandBuffer,
+       tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 11);
+       tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
+       tu_cs_emit(cs, A6XX_CP_DRAW_INDIRECT_MULTI_1_OPCODE(INDIRECT_OP_INDIRECT_COUNT_INDEXED) |
+-                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(dst_off));
++                     A6XX_CP_DRAW_INDIRECT_MULTI_1_DST_OFF(tu_packet_dst_off(cmd, dst_off)));
+       tu_cs_emit(cs, drawCount);
+       tu_cs_emit_qw(cs, cmd->state.index_va);
+       tu_cs_emit(cs, cmd->state.max_index_count);
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 6315473..0ffbd50 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -2955,6 +2955,15 @@ tu6_emit_vs(struct tu_cs *cs,
+                   A6XX_VFD_CNTL_1_REGID4INST(instanceid_regid) |
+                   A6XX_VFD_CNTL_1_REGID4PRIMID(vs_primitiveid_regid) |
+                   A6XX_VFD_CNTL_1_REGID4VIEWID(viewid_regid));
++
++   if (cs->device->physical_device->info->props.has_draw_param_regs) {
++      /* VFD_DRAW_PARAM_REGID, not in the register database yet */
++      tu_cs_emit_pkt4(cs, 0xa00a, 1);
++      tu_cs_emit(cs, ir3_find_sysval_regid(vs, SYSTEM_VALUE_DRAW_ID) |
++                     ir3_find_sysval_regid(vs, SYSTEM_VALUE_BASE_VERTEX) << 8 |
++                     ir3_find_sysval_regid(vs, SYSTEM_VALUE_BASE_INSTANCE) << 16 |
++                     INVALID_REG << 24);
++   }
+ }
+ TU_GENX(tu6_emit_vs);
+ 
+@@ -3057,7 +3066,13 @@ tu6_emit_fs(struct tu_cs *cs,
+             const struct ir3_shader_variant *fs)
+ {
+    tu_cs_emit_pkt4(cs, REG_A6XX_VFD_CNTL_6, 1);
+-   tu_cs_emit(cs, COND(fs && fs->reads_primid, A6XX_VFD_CNTL_6_PRIMID4PSEN));
++   /* Bit 1 turns on the registers of VFD_DRAW_PARAM_REGID. The proprietary
++    * driver sets it only for shaders that read them, but this state belongs to
++    * the fragment shader. Without a named register there is nothing to write.
++    */
++   tu_cs_emit(cs, COND(fs && fs->reads_primid, A6XX_VFD_CNTL_6_PRIMID4PSEN) |
++                  COND(cs->device->physical_device->info->props.has_draw_param_regs,
++                       (1u << 1) | (INVALID_REG << 8)));
+ 
+    tu_cs_emit_regs(cs, PC_PS_CNTL(CHIP, .primitiveiden = fs && fs->reads_primid));
+ 

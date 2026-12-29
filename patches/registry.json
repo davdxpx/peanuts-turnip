@@ -848,19 +848,21 @@
       "summary": "Rescales 2-bit alpha of A2B10G10R10 on Adreno 8xx KGSL. Upstream only enables it for DXVK."
     },
     {
-      "id": "a850-indirect-draw-params",
-      "path": null,
+      "id": "a845-a850-draw-params",
+      "path": "10-chip-support/0007-a845-a850-draw-params.patch",
       "category": "10-chip-support",
-      "status": "candidate",
+      "status": "active",
       "targets": [
         "universal",
+        "a6xx-a7xx",
+        "a7xx",
         "a8xx"
       ],
-      "envToggle": null,
-      "affectsCacheUuid": false,
+      "envToggle": "FD_DEV_FEATURES",
+      "affectsCacheUuid": true,
       "upstreamRef": null,
       "risk": "high",
-      "summary": "Base vertex, base instance and draw index from vertex shader input registers on Adreno 845 and 850. Needs a tester with the device."
+      "summary": "Base vertex, base instance and draw index from vertex shader registers on Adreno 845 and 850. Checked on a simulated GPU only."
     }
   ]
 }

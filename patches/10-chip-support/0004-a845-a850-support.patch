@@ -40,10 +40,10 @@ index 726688e..b5cc6f0 100644
        bool has_image_processing;
  
 diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
-index 3d43d6e..db19b0a 100644
+index 3d43d6e..9a4d999 100644
 --- a/src/freedreno/common/freedreno_devices.py
 +++ b/src/freedreno/common/freedreno_devices.py
-@@ -1491,6 +1491,17 @@ a8xx_base_raw_magic_regs = [
+@@ -1491,6 +1491,18 @@ a8xx_base_raw_magic_regs = [
          [A6XXRegs.REG_A8XX_PC_MODE_CNTL,    0x00003f00],
      ]
  
@@ -52,7 +52,8 @@ index 3d43d6e..db19b0a 100644
 +        for i in range(6)
 +    ]
 +
-+# The proprietary driver programs PC_UNKNOWN_980B to 0x00c00280 on a850.
++# The proprietary driver programs PC_UNKNOWN_980B to 0x00c00280 on a850. The
++# same value was tested on a real a845 (Xiaomi 18 Pro) by NarYuki/Droidmony.
 +a850_raw_magic_regs = [
 +        [reg, 0x00c00280 if reg == A6XXRegs.REG_A8XX_PC_UNKNOWN_980B else val]
 +        for reg, val in a8xx_rb_fdm_raw_magic_regs
@@ -61,7 +62,7 @@ index 3d43d6e..db19b0a 100644
  a8xx_gen1 = GPUProps(
          reg_size_vec4 = 96,
          sysmem_ccu_color_cache_fraction = CCUColorCacheFraction.FULL.value,
-@@ -1746,5 +1757,55 @@ add_gpus([
+@@ -1746,5 +1758,55 @@ add_gpus([
          raw_magic_regs = a8xx_base_raw_magic_regs,
      ))
  
@@ -87,7 +88,7 @@ index 3d43d6e..db19b0a 100644
 +        fibers_per_sp = 64 * 2 * 32,
 +        max_waves = 32,
 +        max_wg_waves = 16,
-+        raw_magic_regs = a8xx_rb_fdm_raw_magic_regs,
++        raw_magic_regs = a850_raw_magic_regs,
 +    ))
 +
 +add_gpus([

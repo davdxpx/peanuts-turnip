@@ -16,7 +16,7 @@ Peanuts Native.
 
 ## State
 
-27.0.0-pn4, 46 patches, checked on an AYN Thor (Adreno 740, system driver
+27.0.0-pn4, 47 patches, checked on an AYN Thor (Adreno 740, system driver
 V@0676, kernel 5.15) and a Xiaomi 15 (Adreno 830, kernel 6.6). No release yet.
 
 Ocarina of Time on the Thor, same scene, two runs each, about 2180 draws:
@@ -32,7 +32,10 @@ Ocarina of Time on the Thor, same scene, two runs each, about 2180 draws:
 - `verify/host_ptr_test.c` passes on both devices. In pn1 to pn3 every host
   pointer import failed.
 - On the Adreno 830 only that test has run so far, no game.
-- Adreno 845 and 850 are in the chip table, but I have no device to test them.
+- Adreno 845 and 850 are experimental. The driver starts on a simulated 845 and
+  writes correct draw commands (`verify/sim`), but I have no device, and no game
+  has run on one with this driver. If you have such a phone, I am looking for
+  testers.
 
 ## Peanuts Native Integration
 

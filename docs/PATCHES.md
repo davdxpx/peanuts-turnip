@@ -32,6 +32,7 @@ machine-readable list. Each patch file names its author and source.
 | `0004-a845-a850-support` | 845, 850 | Device entries and shader core workarounds |
 | `0005-a8xx-lrz-reset` | 8xx | Turns LRZ off after the end of pass flush, which can hang otherwise |
 | `0006-a8xx-bindless-invalidate` | 8xx | Uses the registers 8xx has for invalidating descriptors |
+| `0007-a845-a850-draw-params` | 845, 850 | Base vertex, base instance and draw index from vertex shader registers, which these GPUs use instead of constants |
 
 ### `20-nvn-correctness/`
 
@@ -114,6 +115,3 @@ them and drop a patch from here once Mesa has it.
   another path, so it needs its own test.
 - **`!45973` (2-bit alpha on Adreno 8xx):** 500 lines that Mesa enables for DXVK
   only.
-- **Draw parameters on Adreno 845 and 850:** the firmware no longer writes base
-  vertex, base instance and draw index for indirect draws. The412Banner has a
-  version for the 850; it changes every draw path and needs a tester.

@@ -42,3 +42,4 @@
 10-chip-support/0005-a8xx-lrz-reset.patch
 10-chip-support/0006-a8xx-bindless-invalidate.patch
 00-android-kgsl/0010-kgsl-host-ptr-accounting.patch
+10-chip-support/0007-a845-a850-draw-params.patch
