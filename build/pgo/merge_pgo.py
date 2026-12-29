@@ -4,6 +4,10 @@
 
 Usage:
     python3 build/pgo/merge_pgo.py --input pgo-raw --output work/turnip.profdata
+
+With --for-a8xx the profile of an Adreno 7xx phone also trains the Adreno 8xx
+build. Most of the driver is C++ templates with the GPU generation as parameter,
+so both generations have the same functions under different names.
 """
 
 from __future__ import annotations
@@ -67,6 +71,44 @@ def collect_profraw_files(inputs: list[Path]) -> list[Path]:
     return files
 
 
+def a8xx_from_a7xx(text: str) -> tuple[str, int, int]:
+    """Give the Adreno 8xx functions of a text profile the counters of their 7xx twins.
+
+    An Adreno 7xx run leaves them at zero, which would mark them as never used. A twin
+    with another control flow hash does not fit, that function then has no profile.
+    Returns the profile, the functions with counters and those without.
+
+    >>> head = "# IR level Instrumentation Flag\\n:ir\\n"
+    >>> rec = lambda name, h, n: f"{name}\\n# Func Hash:\\n{h}\\n# Num Counters:\\n1\\n# Counter Values:\\n{n}\\n\\n"
+    >>> t = head + rec("fL4chip7E", 5, 9) + rec("fL4chip8E", 5, 0) + rec("gL4chip7E", 6, 9) + rec("gL4chip8E", 7, 0) + rec("h", 1, 3)
+    >>> out, used, dropped = a8xx_from_a7xx(t)
+    >>> out == head + rec("fL4chip7E", 5, 9) + rec("fL4chip8E", 5, 9) + rec("gL4chip7E", 6, 9) + rec("h", 1, 3), used, dropped
+    (True, 1, 1)
+    """
+    start = text.index(":ir\n") + len(":ir\n")
+    records = [r for r in text[start:].split("\n\n") if r.strip()]
+
+    def key(record: str) -> tuple[str, str]:
+        lines = record.strip("\n").split("\n")
+        return lines[0], lines[lines.index("# Func Hash:") + 1]
+
+    known = {key(r) for r in records}
+    twins = {key(t): t for t in (r.replace("L4chip7", "L4chip8") for r in records if "L4chip7" in key(r)[0])}
+    out: list[str] = []
+    used = dropped = 0
+    for record in records:
+        name, _ = key(record)
+        if "L4chip8" not in name:
+            out.append(record)
+        elif key(record) in twins:
+            out.append(twins[key(record)])
+            used += 1
+        else:
+            dropped += 1
+    assert len(known) == len(records), "a function is in the profile twice"
+    return text[:start] + "\n\n".join(r.strip("\n") for r in out) + "\n\n", used, dropped
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Merge LLVM .profraw traces into a .profdata file for Turnip PGO builds."
@@ -100,6 +142,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--sparse",
         action="store_true",
         help="Pass --sparse to llvm-profdata merge.",
+    )
+    parser.add_argument(
+        "--for-a8xx",
+        action="store_true",
+        help="Copy the counters of Adreno 7xx functions to their Adreno 8xx versions.",
     )
     parser.add_argument(
         "--dry-run",
@@ -141,6 +188,19 @@ def main(argv: list[str] | None = None) -> int:
     if not args.output.is_file() or args.output.stat().st_size == 0:
         print(f"ERROR: Output profile missing or empty: {args.output}", file=sys.stderr)
         return 1
+
+    if args.for_a8xx:
+        text_path = args.output.with_suffix(".proftext")
+        for cmd in ([profdata_bin, "merge", "-text", "-output", str(text_path), str(args.output)],
+                    [profdata_bin, "merge", "-output", str(args.output), str(text_path)]):
+            if subprocess.run(cmd, check=False).returncode != 0:
+                print("ERROR: could not convert the profile", file=sys.stderr)
+                return 1
+            if "-text" in cmd:
+                text, used, dropped = a8xx_from_a7xx(text_path.read_text(encoding="utf-8"))
+                text_path.write_text(text, encoding="utf-8", newline="\n")
+        text_path.unlink()
+        print(f"Adreno 8xx: {used} functions take the 7xx counters, {dropped} differ and have none")
 
     print(f"OK: Wrote {args.output} ({args.output.stat().st_size} bytes)")
     return 0

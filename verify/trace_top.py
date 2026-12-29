@@ -4,7 +4,10 @@
 """Where a frame's GPU time goes, from a Turnip trace.
 
   MESA_GPU_TRACES=print_csv MESA_GPU_TRACEFILE=<file> ... then
-  trace_top.py <trace.csv[.gz]> [--frames N] [--top N]
+  trace_top.py <trace.csv[.gz]> [--frames N] [--top N] [--fps F]
+
+An application with a present path of its own never tells Mesa that a frame ended. Give its frame
+rate with --fps then, and the time span of the trace is used.
 
 Render passes are grouped by size, mode and draw count class, compute by shader and group count.
 """
@@ -73,9 +76,20 @@ def main():
     ap.add_argument("trace")
     ap.add_argument("--frames", type=int, default=120, help="use the last N complete frames")
     ap.add_argument("--top", type=int, default=25)
+    ap.add_argument("--fps", type=float, default=0)
     o = ap.parse_args()
-    fr = collect(events(o.trace))
+    span = [None, 0]
+
+    def timed(evs):
+        for e in evs:
+            span[0] = e[2] if span[0] is None else min(span[0], e[2])
+            span[1] = max(span[1], e[2])
+            yield e
+
+    fr = collect(timed(events(o.trace)))
     keys = sorted(fr)[1:-1][-o.frames:]
+    if o.fps:
+        keys = sorted(fr)
     if not keys:
         sys.exit("no complete frames in the trace")
     tot = collections.defaultdict(lambda: [0, 0, 0])
@@ -85,8 +99,8 @@ def main():
             x[0] += t
             x[1] += c
             x[2] += d
-    n = len(keys)
-    print(f"{n} frames, {sum(v[0] for v in tot.values()) / n / 1e6:.2f} ms GPU work a frame")
+    n = (span[1] - span[0]) / 1e9 * o.fps if o.fps else len(keys)
+    print(f"{n:.0f} frames, {sum(v[0] for v in tot.values()) / n / 1e6:.2f} ms GPU work a frame")
     for lab, (t, c, d) in sorted(tot.items(), key=lambda kv: -kv[1][0])[:o.top]:
         print(f"{t / n / 1e6:7.2f} ms  {c / n:6.1f}x  {d / n:7.0f} draws  {lab}")
 
