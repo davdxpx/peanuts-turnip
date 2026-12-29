@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Meson cross-file template for Android AArch64 Vulkan-only KGSL Turnip build.
+# Rendered by build/build.py with target-specific flags and NDK paths.
+#
+# Placeholders:
+#   NDK_TOOLCHAIN_BIN  e.g. /opt/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin
+#   MIN_API            e.g. 31 or 34
+#   CPU_FLAGS          Meson string list elements, e.g. '-march=armv8.2-a+fp16+dotprod'
+#   PGO_C_ARGS         Extra PGO compile flags (comma-separated quoted list, or empty)
+#   PGO_LINK_ARGS      Extra PGO link flags (comma-separated quoted list, or empty)
+#   SONAME             e.g. vulkan.ad0xxx.so
+
+[binaries]
+ar = '@NDK_TOOLCHAIN_BIN@/llvm-ar'
+c = ['@NDK_TOOLCHAIN_BIN@/aarch64-linux-android@MIN_API@-clang']
+cpp = ['@NDK_TOOLCHAIN_BIN@/aarch64-linux-android@MIN_API@-clang++']
+strip = '@NDK_TOOLCHAIN_BIN@/llvm-strip'
+c_ld = 'lld'
+cpp_ld = 'lld'
+pkg-config = 'pkg-config'
+
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'armv8'
+endian = 'little'
+
+[properties]
+sys_root = '@NDK_TOOLCHAIN_BIN@/../sysroot'
+needs_exe_wrapper = true
+
+[built-in options]
+c_args = [
+  '-O3',
+  '-fPIC',
+  '-fno-plt',
+  '-fno-semantic-interposition',
+  '-fno-math-errno',
+  '-fno-trapping-math',
+  '-fno-strict-aliasing',
+  '-flto=full',
+  '-DVK_USE_PLATFORM_ANDROID_KHR',
+  @CPU_FLAGS@@PGO_C_ARGS@]
+cpp_args = [
+  '-O3',
+  '-fPIC',
+  '-fno-plt',
+  '-fno-semantic-interposition',
+  '-fno-math-errno',
+  '-fno-trapping-math',
+  '-fno-strict-aliasing',
+  '-fno-rtti',
+  '-fno-exceptions',
+  '-flto=full',
+  '-DVK_USE_PLATFORM_ANDROID_KHR',
+  @CPU_FLAGS@@PGO_C_ARGS@]
+c_link_args = [
+  '-fuse-ld=lld',
+  '-flto=full',
+  '-static-libstdc++',
+  '-Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed,-z,max-page-size=16384,-z,common-page-size=16384,--build-id=sha1'@PGO_LINK_ARGS@]
+cpp_link_args = [
+  '-fuse-ld=lld',
+  '-flto=full',
+  '-static-libstdc++',
+  '-Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed,-z,max-page-size=16384,-z,common-page-size=16384,--build-id=sha1'@PGO_LINK_ARGS@]
