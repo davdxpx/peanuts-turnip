@@ -79,5 +79,3 @@
 40-ir3-compiler/0004-2d-dispatch-tile-height.patch
 10-chip-support/0008-a8xx-late-z.patch
 00-android-kgsl/0013-ubwc-7.patch
-40-ir3-compiler/0005-no-scalar-alu-in-loops.patch
-40-ir3-compiler/0006-rotate-loops.patch

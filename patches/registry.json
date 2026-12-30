@@ -1412,40 +1412,6 @@
       "summary": "Starts on kernels that report UBWC version 7."
     },
     {
-      "id": "no-scalar-alu-in-loops",
-      "path": "40-ir3-compiler/0005-no-scalar-alu-in-loops.patch",
-      "category": "40-ir3-compiler",
-      "status": "active",
-      "targets": [
-        "universal",
-        "a6xx-a7xx",
-        "a7xx",
-        "a8xx"
-      ],
-      "envToggle": null,
-      "affectsCacheUuid": true,
-      "upstreamRef": null,
-      "risk": "medium",
-      "summary": "Computes values that are the same in all threads on the vector ALU inside loops, which avoids a wait in every iteration."
-    },
-    {
-      "id": "rotate-loops",
-      "path": "40-ir3-compiler/0006-rotate-loops.patch",
-      "category": "40-ir3-compiler",
-      "status": "active",
-      "targets": [
-        "universal",
-        "a6xx-a7xx",
-        "a7xx",
-        "a8xx"
-      ],
-      "envToggle": null,
-      "affectsCacheUuid": true,
-      "upstreamRef": null,
-      "risk": "medium",
-      "summary": "Tests the condition of a loop at its end, one branch per iteration instead of two."
-    },
-    {
       "id": "mesa-mr-43714-sysmem-resolve-skip",
       "path": null,
       "category": "30-perf-cpu-mem",
