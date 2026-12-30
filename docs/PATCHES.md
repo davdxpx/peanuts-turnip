@@ -5,7 +5,7 @@ What `peanuts-turnip` changes on top of the pinned Mesa commit
 is the one in `patches/series/*.series`; `patches/registry.json` has the
 machine-readable list. Each patch file names its author and source.
 
-## Active in `pn6`
+## Active in `pn7`
 
 ### `00-android-kgsl/`
 
@@ -74,6 +74,7 @@ machine-readable list. Each patch file names its author and source.
 | `0021-keep-push-memory` | Push descriptor memory stays over a command buffer reset |
 | `0022-equal-no-depth-write` | A depth test with `EQUAL` writes nothing new, so early Z and LRZ writes stay on |
 | `0023-lrz-side-effects` | A draw with side effects and no depth write turns LRZ off for itself only |
+| `0024-ubwc-until-foreign-view` | Adreno 740: images that formats of any kind may view stay compressed until such a view is used |
 
 ### `40-ir3-compiler/`
 
@@ -138,8 +139,8 @@ them and drop a patch from here once Mesa has it.
 - **The float formats of `!47708`:** it lets images stay compressed when a float
   format is read as an integer format of the same size. An Adreno 740 reads wrong
   texels then, up to 68% of them in `verify/gpu/ubwc_probe.c`. pn4 and pn5 had
-  this error, pn6 has not. Qualcomm's driver does not compress these images
-  either.
+  this error, pn6 has not. Since pn7 `0024-ubwc-until-foreign-view` keeps these
+  images compressed until they are read that way.
 - **`!37924` (`opt_absneg`):** wrong for signed zeros without its second part,
   and its author measured little gain after the last rebase.
 - **A cap on `push_set.mapped_ptr`:** 32 push descriptors can't grow past a few

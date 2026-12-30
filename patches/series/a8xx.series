@@ -79,3 +79,4 @@
 40-ir3-compiler/0004-2d-dispatch-tile-height.patch
 10-chip-support/0008-a8xx-late-z.patch
 00-android-kgsl/0013-ubwc-7.patch
+30-perf-cpu-mem/0024-ubwc-until-foreign-view.patch

@@ -16,7 +16,7 @@ Peanuts Native.
 
 ## State
 
-27.0.0-pn6, 83 patches, checked on an AYN Thor (Adreno 740, system driver
+27.0.0-pn7, 84 patches, checked on an AYN Thor (Adreno 740, system driver
 V@0676, kernel 5.15). No release yet.
 
 Ocarina of Time on the Thor at 680 MHz, the same scene with about 2150 draws,
@@ -36,6 +36,26 @@ patches from several of the others, see `CREDITS.md`.
 
 pn6 is pn5 with one fix: images in a float format that are also read as integers
 gave wrong texels.
+
+pn7 is pn6 with one new patch, for Adreno 740. Emulators and compatibility layers
+often allow views in any format on every image, and before Adreno 750 such an
+image was not compressed. Now it is, until a view with an incompatible format is
+really used. A 1080p render target that is drawn, blended and read, measured by
+`verify/gpu/target_bench.c` on the Thor:
+
+| Image | 27.0.0-pn6 | 27.0.0-pn7 | Qualcomm |
+| --- | --- | --- | --- |
+| RGBA8, any view format | 1.07 ms | 0.21 ms | 1.17 ms |
+| RGBA16F, any view format | 2.13 ms | 0.46 ms | 2.24 ms |
+
+Khronos tests (vulkan-cts-1.4.7.2) on the Thor, 2026-12-30: all 16590 tests of
+`image.mutable` and `image.format_reinterpret` give the same as pn6, no failures.
+So does a sample of 65501 tests from most other groups. 45 of those fail with
+both, nearly all because the test asks for an extension the driver does not
+have. `verify/gpu/loader.c` shows how to run them.
+
+The table is the best case. Peanuts Native asks for no compression on such images, so
+its games run as fast as with pn6.
 
 Against Qualcomm's driver on the Thor (V@0676), 2026-12-30, two runs each, every
 start at a GPU temperature of 50 to 56 degrees, pictures compared:

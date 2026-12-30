@@ -1412,6 +1412,23 @@
       "summary": "Starts on kernels that report UBWC version 7."
     },
     {
+      "id": "ubwc-until-foreign-view",
+      "path": "30-perf-cpu-mem/0024-ubwc-until-foreign-view.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "FD_DEV_FEATURES",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "high",
+      "summary": "Adreno 740: images with incompatible view formats stay compressed until such a view is used."
+    },
+    {
       "id": "mesa-mr-43714-sysmem-resolve-skip",
       "path": null,
       "category": "30-perf-cpu-mem",
