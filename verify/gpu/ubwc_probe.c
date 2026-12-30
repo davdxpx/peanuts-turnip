@@ -5,7 +5,9 @@
 //   ubwc_probe <driver .so, or libvulkan.so for the phone's own> [pattern.vert.spv pattern.frag.spv fetch.comp.spv]
 // A compressed image has a flag buffer and is larger than one without. Prints both sizes and, for each
 // second format, yes or no. "?" is a size that fits neither. With the shaders it also draws a pattern into
-// a compressed image and into one that is not, reads both as the second format, and counts the texels that differ.
+// a linear image, which nothing compresses, into one with the second format in its list, and into one that any
+// format may view, there with the integer view made before the drawing and after it. It reads each as the
+// second format, and counts the texels that differ from the linear one.
 #include <dlfcn.h>
 #include <hardware/hwvulkan.h>
 #include <stdio.h>
@@ -114,6 +116,7 @@ static int check(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevi
    OK(vkAllocateCommandBuffers(dev, &cai, &c));
 
    const VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+   static const char *const what[] = {"", "listed:    ", "any format:", "view later:"};
    int bad = 0;
    for (int a = 0; a < N; a++) {
       if (strstr(fmt[a].name, "UINT")) continue;     // the pattern is made of floats
@@ -131,16 +134,14 @@ static int check(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevi
          .pViewportState = &vs, .pRasterizationState = &rs, .pMultisampleState = &ms, .pColorBlendState = &cb, .layout = pl};
       VkPipeline draw;
       OK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gi, NULL, &draw));
-      const long plain = bytes(dev, usage, 0, &fmt[a].f);
       for (int v = 0; v < N; v++) {
          if (size[a] != size[v] || !strstr(fmt[v].name, "UINT")) continue;
          const VkFormat list[2] = {fmt[a].f, fmt[v].f};
-         const long listed = bytes(dev, usage, 2, list);
-         if (listed < 0) continue;   // no such format here
-         if (listed == plain) { printf("%-26s as %-18s not compressed\n", fmt[a].name, fmt[v].name); continue; }
-         for (int compressed = 0; compressed < 2; compressed++) {
+         if (bytes(dev, usage, 2, list) < 0) continue;   // no such format here
+         for (int kind = 0; kind < 4; kind++) {   // linear, two formats, any format, any format with the view made after the drawing
+            if (kind && bytes(dev, usage, kind == 1 ? 2 : 0, list) <= W * H * size[a]) { printf("%-26s as %-18s %s not compressed\n", fmt[a].name, fmt[v].name, what[kind]); continue; }
             VkImageFormatListCreateInfo fl = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = 2, .pViewFormats = list};
-            VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = compressed ? &fl : NULL, .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, .imageType = VK_IMAGE_TYPE_2D, .format = fmt[a].f,
+            VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = kind == 1 ? &fl : NULL, .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, .imageType = VK_IMAGE_TYPE_2D, .format = fmt[a].f, .tiling = kind ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_LINEAR,
                .extent = {W, H, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = 1, .usage = usage};
             VkImage im;
             OK(create_image(dev, &ii, NULL, &im));
@@ -152,18 +153,14 @@ static int check(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevi
             OK(vkAllocateMemory(dev, &mai, NULL, &mem));
             OK(vkBindImageMemory(dev, im, mem, 0));
             VkImageView view[2];
-            for (int i = 0; i < 2; i++) {
-               VkImageViewCreateInfo iv = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = im, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = list[i], .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-               // an integer view can not be rendered to by this pipeline, and is only read
-               VkImageViewUsageCreateInfo vu = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = i ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
-               iv.pNext = &vu;
-               OK(vkCreateImageView(dev, &iv, NULL, &view[i]));
-            }
-            VkDescriptorImageInfo di = {sampler, view[1], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            VkDescriptorBufferInfo db = {buf, 0, VK_WHOLE_SIZE};
-            VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di},
-               {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &db}};
-            vkUpdateDescriptorSets(dev, 2, w, 0, NULL);
+            // an integer view can not be rendered to by this pipeline, and is only read
+#define VIEW(i) do { \
+               VkImageViewUsageCreateInfo vu = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = i ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT}; \
+               VkImageViewCreateInfo iv = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = &vu, .image = im, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = list[i], .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}}; \
+               OK(vkCreateImageView(dev, &iv, NULL, &view[i])); \
+            } while (0)
+            VIEW(0);
+            if (kind != 3) VIEW(1);
             memset(out, 0xaa, bytes_out);
             VkCommandBufferBeginInfo be = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             OK(vkBeginCommandBuffer(c, &be));
@@ -176,6 +173,17 @@ static int check(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevi
             vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, draw);
             vkCmdDraw(c, 3, 1, 0, 0);
             vkCmdEndRendering(c);
+            OK(vkEndCommandBuffer(c));
+            VkSubmitInfo su = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &c};
+            OK(vkQueueSubmit(q, 1, &su, VK_NULL_HANDLE));
+            OK(vkQueueWaitIdle(q));
+            if (kind == 3) VIEW(1);
+            VkDescriptorImageInfo di = {sampler, view[1], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkDescriptorBufferInfo db = {buf, 0, VK_WHOLE_SIZE};
+            VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &di},
+               {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &db}};
+            vkUpdateDescriptorSets(dev, 2, w, 0, NULL);
+            OK(vkBeginCommandBuffer(c, &be));
             ib.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; ib.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
             ib.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; ib.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &ib);
@@ -185,21 +193,20 @@ static int check(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevi
             VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
             vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
             OK(vkEndCommandBuffer(c));
-            VkSubmitInfo su = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &c};
             OK(vkQueueSubmit(q, 1, &su, VK_NULL_HANDLE));
             OK(vkQueueWaitIdle(q));
-            if (!compressed) memcpy(want, out, bytes_out);
             for (int i = 0; i < 2; i++) vkDestroyImageView(dev, view[i], NULL);
             destroy_image(dev, im, NULL);
             vkFreeMemory(dev, mem, NULL);
+            if (!kind) { memcpy(want, out, bytes_out); continue; }
+            int wrong = 0, distinct = 0;
+            for (int i = 0; i < W * H; i++) {
+               wrong += memcmp(out + i * 4, want + i * 4, 16) != 0;
+               distinct += i && memcmp(want + i * 4, want + i * 4 - 4, 16) != 0;
+            }
+            printf("%-26s as %-18s %s %s, %d of %d texels wrong (%d edges in the pattern)\n", fmt[a].name, fmt[v].name, what[kind], wrong ? "BAD" : "ok", wrong, W * H, distinct);
+            bad += wrong != 0;
          }
-         int wrong = 0, distinct = 0;
-         for (int i = 0; i < W * H; i++) {
-            wrong += memcmp(out + i * 4, want + i * 4, 16) != 0;
-            distinct += i && memcmp(want + i * 4, want + i * 4 - 4, 16) != 0;
-         }
-         printf("%-26s as %-18s %s, %d of %d texels wrong (%d edges in the pattern)\n", fmt[a].name, fmt[v].name, wrong ? "BAD" : "ok", wrong, W * H, distinct);
-         bad += wrong != 0;
       }
       vkDestroyPipeline(dev, draw, NULL);
    }
