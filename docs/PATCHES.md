@@ -5,7 +5,7 @@ What `peanuts-turnip` changes on top of the pinned Mesa commit
 is the one in `patches/series/*.series`; `patches/registry.json` has the
 machine-readable list. Each patch file names its author and source.
 
-## Active in `pn5`
+## Active in `pn6`
 
 ### `00-android-kgsl/`
 
@@ -101,7 +101,7 @@ machine-readable list. Each patch file names its author and source.
 | `0011-mr47665-spill-memory` | `!47665` | Less memory for large shaders while compiling |
 | `0012-mr47417-lrz-subpass-attachments` | `!47417` | LRZ correctness, needed by the next one |
 | `0013-mr47371-lrz-sparse-mrt` | `!47371` | Keeps LRZ writes with unused color attachment slots |
-| `0014-mr47708-ubwc-classes` | `!47708` | More images with a format list keep compression |
+| `0014-mr47708-ubwc-classes` | `!47708` | More images with a format list keep compression. Without its float formats, see below |
 | `0015-mr45752-a7xx-gen1-fixes` | `!45752` | Shader workarounds for Adreno 725 and 730 |
 | `0016-mr47680-sched-false-deps` | `!47680` | Better instruction order around texture results |
 | `0017-mr46556-early-preamble` | `!46556` | Keeps shader preambles early |
@@ -135,6 +135,11 @@ them and drop a patch from here once Mesa has it.
 - **SVE, SVE2, `-ffast-math`, `-fmerge-all-constants`.**
 - **`!43714` (skip the sysmem resolve flush):** fails dynamic rendering tests
   with multiview in Mesa's CI.
+- **The float formats of `!47708`:** it lets images stay compressed when a float
+  format is read as an integer format of the same size. An Adreno 740 reads wrong
+  texels then, up to 68% of them in `verify/gpu/ubwc_probe.c`. pn4 and pn5 had
+  this error, pn6 has not. Qualcomm's driver does not compress these images
+  either.
 - **`!37924` (`opt_absneg`):** wrong for signed zeros without its second part,
   and its author measured little gain after the last rebase.
 - **A cap on `push_set.mapped_ptr`:** 32 push descriptors can't grow past a few
@@ -152,5 +157,8 @@ them and drop a patch from here once Mesa has it.
   loops to change.
 - **Shader loops with one branch per iteration:** faster in the same test, no
   difference in Ocarina of Time.
+- **No varyings in depth only passes:** 1000 draws in
+  `verify/gpu/draw_bench.c` take 0.73 instead of 1.36 ms on an Adreno 740. No
+  difference in Ocarina of Time, so it stays out until a game gains from it.
 - **`!45973` (2-bit alpha on Adreno 8xx):** 500 lines that Mesa enables for DXVK
   only.

@@ -16,7 +16,7 @@ Peanuts Native.
 
 ## State
 
-27.0.0-pn5, 83 patches, checked on an AYN Thor (Adreno 740, system driver
+27.0.0-pn6, 83 patches, checked on an AYN Thor (Adreno 740, system driver
 V@0676, kernel 5.15). No release yet.
 
 Ocarina of Time on the Thor at 680 MHz, the same scene with about 2150 draws,
@@ -33,6 +33,22 @@ two runs each in one session on 2026-12-29:
 One game on one device, so other games can look different. pn5 had 72 of its 83
 patches then, and later runs are at 34.4 to 34.8 ms. This driver uses ideas and
 patches from several of the others, see `CREDITS.md`.
+
+pn6 is pn5 with one fix: images in a float format that are also read as integers
+gave wrong texels.
+
+Against Qualcomm's driver on the Thor (V@0676), 2026-12-30, two runs each, every
+start at a GPU temperature of 50 to 56 degrees, pictures compared:
+
+| Game | 27.0.0-pn5 | Qualcomm |
+| --- | --- | --- |
+| Mario Kart 8 Deluxe, start of a race | 60 fps, 9.8 to 10.1 ms | 51 to 53 fps, 10.5 to 10.9 ms |
+| Super Mario Odyssey, first scene | 60 fps, 7.6 ms | 60 fps, 9.6 ms |
+| Legends Z-A, language menu | 30 fps, 6.1 ms | 30 fps, 9.0 ms |
+
+The times are GPU time per frame (median). Ocarina of Time is not in the table: it
+closed after about a minute with Qualcomm's driver, with settings I made for
+Turnip.
 
 What the driver costs the CPU, measured without a game by
 `verify/record/record_bench.c` (430 render passes and 4000 draws):
