@@ -1,0 +1,30 @@
+Subject: tu: skip tu_emit_draw_state() when nothing it reads changed
+SPDX-License-Identifier: GPL-3.0-only
+
+Most draws only change descriptors, vertex buffers or constants.
+
+Idea from quickfid/Drivers (GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 39b7d1b..5731f74 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9039,8 +9039,16 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+ 
+    /* Emit state first, because it's needed for bandwidth calculations */
+    uint32_t dynamic_draw_state_dirty = 0;
++   /* The bits tu_emit_draw_state() looks at. Most draws only change descriptors,
++    * vertex buffers or constants.
++    */
++   const uint32_t draw_state_dirty =
++      TU_CMD_DIRTY_VS | TU_CMD_DIRTY_FS | TU_CMD_DIRTY_PROGRAM |
++      TU_CMD_DIRTY_SUBPASS | TU_CMD_DIRTY_FDM | TU_CMD_DIRTY_PER_VIEW_VIEWPORT |
++      TU_CMD_DIRTY_DISABLE_FS | TU_CMD_DIRTY_SHADING_RATE | TU_CMD_DIRTY_RAST |
++      TU_CMD_DIRTY_RAST_ORDER | TU_CMD_DIRTY_FEEDBACK_LOOPS;
+    if (!BITSET_IS_EMPTY(cmd->vk.dynamic_graphics_state.dirty) ||
+-       (cmd->state.dirty & ~TU_CMD_DIRTY_COMPUTE_DESC_SETS)) {
++       (cmd->state.dirty & draw_state_dirty) || cmd->state.stale_draw_states) {
+       dynamic_draw_state_dirty = tu_emit_draw_state<CHIP>(cmd);
+    }
+ 

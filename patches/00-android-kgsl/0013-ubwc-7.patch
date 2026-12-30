@@ -1,0 +1,31 @@
+Subject: tu/kgsl: accept UBWC version 7
+SPDX-License-Identifier: GPL-3.0-only
+
+Qualcomm's KGSL source has it for Adreno 845 and 850. The driver refused to start
+on such a kernel. The layout settings are the ones of version 6.
+
+---
+diff --git a/src/freedreno/vulkan/msm_kgsl.h b/src/freedreno/vulkan/msm_kgsl.h
+index 036be5a..0c4e136 100644
+--- a/src/freedreno/vulkan/msm_kgsl.h
++++ b/src/freedreno/vulkan/msm_kgsl.h
+@@ -249,6 +249,7 @@ enum kgsl_user_mem_type {
+ #define KGSL_UBWC_4_0	4
+ #define KGSL_UBWC_5_0	5
+ #define KGSL_UBWC_6_0	6
++#define KGSL_UBWC_7_0	7
+ 
+ /*
+  * Reset status values for context
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index be6b990..31ab920 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -2580,6 +2580,7 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
+    case KGSL_UBWC_4_0:
+    case KGSL_UBWC_5_0:
+    case KGSL_UBWC_6_0:
++   case KGSL_UBWC_7_0:
+       device->ubwc_config.bank_swizzle_levels = 0x6;
+       device->ubwc_config.macrotile_mode = FDL_MACROTILE_8_CHANNEL;
+       break;

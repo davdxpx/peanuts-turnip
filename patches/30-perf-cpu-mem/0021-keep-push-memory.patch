@@ -1,0 +1,55 @@
+Subject: tu: keep push descriptor memory over a command buffer reset
+SPDX-License-Identifier: GPL-3.0-only
+
+And take the lock of the visibility streams only when there are some.
+
+Idea from quickfid/Drivers (GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 52496af..d9cb9e7 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4673,9 +4673,13 @@ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
+          vk_descriptor_set_layout_unref(&cmd_buffer->device->vk,
+                                         &cmd_buffer->descriptors[i].push_set.layout->vk);
+       }
+-      vk_free(&cmd_buffer->device->vk.alloc, cmd_buffer->descriptors[i].push_set.mapped_ptr);
++      /* Keep the memory, the next recording needs it again. */
++      uint32_t *push_ptr = cmd_buffer->descriptors[i].push_set.mapped_ptr;
++      const uint32_t push_size = cmd_buffer->descriptors[i].push_set.host_size;
+       memset(&cmd_buffer->descriptors[i].push_set, 0, sizeof(cmd_buffer->descriptors[i].push_set));
+       cmd_buffer->descriptors[i].push_set.base.type = VK_OBJECT_TYPE_DESCRIPTOR_SET;
++      cmd_buffer->descriptors[i].push_set.mapped_ptr = push_ptr;
++      cmd_buffer->descriptors[i].push_set.host_size = push_size;
+       cmd_buffer->descriptors[i].max_sets_bound = 0;
+       cmd_buffer->descriptors[i].max_dynamic_offset_size = 0;
+    }
+@@ -4720,16 +4724,18 @@ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
+       tu_bo_finish(cmd_buffer->device, *bo);
+    }
+ 
+-   mtx_lock(&cmd_buffer->device->vis_stream_suballocator_mtx);
+-   util_dynarray_foreach (&cmd_buffer->vis_stream_cs_bos,
+-                          struct tu_vis_stream_patchpoint_cs,
+-                          bo) {
+-      tu_suballoc_bo_free(&cmd_buffer->device->vis_stream_suballocator,
+-                          &bo->cs_bo);
+-      tu_suballoc_bo_free(&cmd_buffer->device->vis_stream_suballocator,
+-                          &bo->fence_bo);
++   if (cmd_buffer->vis_stream_cs_bos.size) {
++      mtx_lock(&cmd_buffer->device->vis_stream_suballocator_mtx);
++      util_dynarray_foreach (&cmd_buffer->vis_stream_cs_bos,
++                             struct tu_vis_stream_patchpoint_cs,
++                             bo) {
++         tu_suballoc_bo_free(&cmd_buffer->device->vis_stream_suballocator,
++                             &bo->cs_bo);
++         tu_suballoc_bo_free(&cmd_buffer->device->vis_stream_suballocator,
++                             &bo->fence_bo);
++      }
++      mtx_unlock(&cmd_buffer->device->vis_stream_suballocator_mtx);
+    }
+-   mtx_unlock(&cmd_buffer->device->vis_stream_suballocator_mtx);
+ 
+    util_dynarray_clear(&cmd_buffer->vis_stream_bos);
+    util_dynarray_clear(&cmd_buffer->vis_stream_cs_bos);

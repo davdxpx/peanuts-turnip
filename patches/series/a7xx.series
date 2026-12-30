@@ -70,3 +70,16 @@
 50-mesa-backports/0030-mr46706-tied-dst.patch
 50-mesa-backports/0031-mr47454-sparse-images.patch
 50-mesa-backports/0024-mr45698-load-bounds.patch
+30-perf-cpu-mem/0016-lazy-input-attachments.patch
+30-perf-cpu-mem/0017-draw-state-gate.patch
+30-perf-cpu-mem/0018-one-draw-state-packet.patch
+30-perf-cpu-mem/0019-direct-push-bind.patch
+30-perf-cpu-mem/0020-clear-descriptors-once.patch
+30-perf-cpu-mem/0021-keep-push-memory.patch
+30-perf-cpu-mem/0022-equal-no-depth-write.patch
+30-perf-cpu-mem/0023-lrz-side-effects.patch
+40-ir3-compiler/0004-2d-dispatch-tile-height.patch
+10-chip-support/0008-a8xx-late-z.patch
+00-android-kgsl/0013-ubwc-7.patch
+40-ir3-compiler/0005-no-scalar-alu-in-loops.patch
+40-ir3-compiler/0006-rotate-loops.patch

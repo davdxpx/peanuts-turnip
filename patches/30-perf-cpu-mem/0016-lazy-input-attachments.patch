@@ -1,0 +1,134 @@
+Subject: tu: build input attachment state only when a shader reads it
+SPDX-License-Identifier: GPL-3.0-only
+
+vkCmdBeginRendering() maps every attachment to an input attachment, so every
+render pass built two descriptor tables that hardly any shader reads. Build them
+with the first draw that does. Secondary command buffers, custom resolves and the
+preemption tracking of the autotuner, which borrows the draw state, still get
+them at once.
+
+Idea from quickfid/Drivers (GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index 15a1901..acc4371 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -287,11 +287,12 @@ struct tu_autotune {
+       rp_entry *
+       attach_rp_entry(struct tu_device *device, rp_history_handle &&history, config_t config, uint32_t draw_count);
+ 
+-      bool tracks_preempt_latency() const;
+ 
+       friend struct tu_autotune;
+ 
+     public:
++      bool tracks_preempt_latency() const;
++
+       cmd_buf_ctx(struct tu_autotune &autotune);
+       ~cmd_buf_ctx();
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index ae11179..39b7d1b 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -3217,6 +3217,8 @@ tu_set_input_attachments(struct tu_cmd_buffer *cmd, const struct tu_subpass *sub
+ {
+    struct tu_cs *cs = &cmd->draw_cs;
+ 
++   cmd->state.rp.input_attachments_pending = false;
++
+    tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 6);
+    tu_cs_emit_draw_state(cs, TU_DRAW_STATE_INPUT_ATTACHMENTS_GMEM,
+                          tu_emit_input_attachments<CHIP>(cmd, subpass, true));
+@@ -3224,6 +3226,29 @@ tu_set_input_attachments(struct tu_cmd_buffer *cmd, const struct tu_subpass *sub
+                          tu_emit_input_attachments<CHIP>(cmd, subpass, false));
+ }
+ 
++/* vkCmdBeginRendering() maps every attachment to an input attachment, but few
++ * shaders read one. Build the descriptors when the first one that does is
++ * drawn, see tu_flush_dynamic_input_attachments().
++ *
++ * A bound shader does not make the state dirty again, secondary command buffers
++ * don't know what the primary left out, and the preemption tracking of the
++ * autotuner borrows the draw state and needs it replaced in every pass.
++ */
++template <chip CHIP>
++static void
++tu_begin_input_attachments(struct tu_cmd_buffer *cmd, bool has_secondaries)
++{
++   const struct tu_shader *fs = cmd->state.shaders[MESA_SHADER_FRAGMENT];
++
++   if (cmd->state.pass == &cmd->dynamic_pass && !has_secondaries &&
++       cmd->dynamic_pass.subpass_count == 1 &&
++       !(fs && fs->fs.dynamic_input_attachments_used) &&
++       !cmd->autotune_ctx.tracks_preempt_latency())
++      cmd->state.rp.input_attachments_pending = true;
++   else
++      tu_set_input_attachments<CHIP>(cmd, cmd->state.subpass);
++}
++
+ static void
+ tu_trace_start_render_pass(struct tu_cmd_buffer *cmd)
+ {
+@@ -7392,7 +7417,7 @@ tu_emit_custom_resolve_end(struct tu_cmd_buffer *cmd)
+  */
+ template <chip CHIP>
+ static void
+-tu_emit_subpass_begin(struct tu_cmd_buffer *cmd)
++tu_emit_subpass_begin(struct tu_cmd_buffer *cmd, bool has_secondaries = true)
+ {
+    struct tu_resolve_group resolve_group = {};
+ 
+@@ -7413,7 +7438,7 @@ tu_emit_subpass_begin(struct tu_cmd_buffer *cmd)
+       tu7_emit_subpass_shading_rate<CHIP>(cmd, cmd->state.subpass, &cmd->draw_cs);
+    }
+ 
+-   tu_set_input_attachments<CHIP>(cmd, cmd->state.subpass);
++   tu_begin_input_attachments<CHIP>(cmd, has_secondaries);
+ 
+    vk_cmd_set_cb_attachment_count(&cmd->vk, cmd->state.subpass->color_count);
+ 
+@@ -7812,12 +7837,14 @@ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
+                              &cmd->state.vk_mv,
+                              cmd->state.pass, cmd->state.subpass);
+ 
++   const bool has_secondaries = pRenderingInfo->flags &
++      VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+    if (!resuming) {
+-      tu_emit_subpass_begin<CHIP>(cmd);
++      tu_emit_subpass_begin<CHIP>(cmd, has_secondaries);
+    } else {
+       /* Even resuming vkCmdBeginRendering resets RT and input attachment locations, so we have to re-emit them. */
+       tu_emit_rendering_attachment_locations<CHIP>(cmd);
+-      tu_set_input_attachments<CHIP>(cmd, cmd->state.subpass);
++      tu_begin_input_attachments<CHIP>(cmd, has_secondaries);
+    }
+ 
+    if (suspending && !resuming) {
+@@ -8958,6 +8985,9 @@ tu_flush_dynamic_input_attachments(struct tu_cmd_buffer *cmd)
+    if (!fs->fs.dynamic_input_attachments_used)
+       return;
+ 
++   if (cmd->state.rp.input_attachments_pending)
++      tu_set_input_attachments<CHIP>(cmd, cmd->state.subpass);
++
+    /* Input attachments may read data from a load op, so we have to invalidate
+     * UCHE and force pending blits to complete unless we know it's already
+     * been invalidated. This is the same as tu_subpass::feedback_invalidate
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 4d4a597..a25b060 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -364,6 +364,11 @@ struct tu_render_pass_state
+     */
+    bool read_only_input_attachments;
+ 
++   /* The input attachment draw states of this dynamic render pass are not
++    * emitted yet, because no fragment shader has read them so far.
++    */
++   bool input_attachments_pending;
++
+    uint32_t drawcall_count;
+ 
+    /* A calculated "draw cost" value for renderpass, which tries to

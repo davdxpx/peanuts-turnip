@@ -1,0 +1,27 @@
+Subject: tu: clear buffer descriptors once
+SPDX-License-Identifier: GPL-3.0-only
+
+fdl6_buffer_view_init() clears them anyway.
+
+Found by quickfid/Drivers (GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_descriptor_set.cc b/src/freedreno/vulkan/tu_descriptor_set.cc
+index 83aceee..713aa45 100644
+--- a/src/freedreno/vulkan/tu_descriptor_set.cc
++++ b/src/freedreno/vulkan/tu_descriptor_set.cc
+@@ -1148,10 +1148,12 @@ write_buffer_descriptor_addr(const struct tu_device *device,
+    unsigned num_descriptors = 1 +
+       COND(info->props.storage_16bit && !info->props.has_isam_v, 1) +
+       COND(info->props.storage_8bit, 1);
+-   memset(dst, 0, num_descriptors * FDL6_TEX_CONST_DWORDS * sizeof(uint32_t));
+ 
+-   if (!buffer_info || buffer_info->address == 0)
++   /* fdl6_buffer_view_init() clears a descriptor before it fills it. */
++   if (!buffer_info || buffer_info->address == 0) {
++      memset(dst, 0, num_descriptors * FDL6_TEX_CONST_DWORDS * sizeof(uint32_t));
+       return;
++   }
+ 
+    enum fdl_ssbo_emulation_mode ssbo_emulation_mode =
+       device->physical_device->compiler_options.enable_ssbo_emulation ?

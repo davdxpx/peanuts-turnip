@@ -1225,6 +1225,227 @@
       "summary": "Keeps the bounds of loads that are split."
     },
     {
+      "id": "lazy-input-attachments",
+      "path": "30-perf-cpu-mem/0016-lazy-input-attachments.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "medium",
+      "summary": "Builds the input attachment descriptors of a render pass only when a shader reads one."
+    },
+    {
+      "id": "draw-state-gate",
+      "path": "30-perf-cpu-mem/0017-draw-state-gate.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Skips the draw state check for draws that change descriptors, vertex buffers or constants only."
+    },
+    {
+      "id": "one-draw-state-packet",
+      "path": "30-perf-cpu-mem/0018-one-draw-state-packet.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Sends the descriptor sets in the same packet as the other draw states."
+    },
+    {
+      "id": "direct-push-bind",
+      "path": "30-perf-cpu-mem/0019-direct-push-bind.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Binds push descriptor sets without the common entry point."
+    },
+    {
+      "id": "clear-descriptors-once",
+      "path": "30-perf-cpu-mem/0020-clear-descriptors-once.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Clears buffer descriptors once instead of twice."
+    },
+    {
+      "id": "keep-push-memory",
+      "path": "30-perf-cpu-mem/0021-keep-push-memory.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Keeps push descriptor memory over a command buffer reset."
+    },
+    {
+      "id": "equal-no-depth-write",
+      "path": "30-perf-cpu-mem/0022-equal-no-depth-write.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Treats a depth test with EQUAL as one that writes no depth, which keeps early Z and LRZ writes."
+    },
+    {
+      "id": "lrz-side-effects",
+      "path": "30-perf-cpu-mem/0023-lrz-side-effects.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Keeps LRZ after a draw with side effects that writes no depth."
+    },
+    {
+      "id": "2d-dispatch-tile-height",
+      "path": "40-ir3-compiler/0004-2d-dispatch-tile-height.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Launches 2D dispatches in tiles that line up with UBWC macrotiles."
+    },
+    {
+      "id": "a8xx-late-z",
+      "path": "10-chip-support/0008-a8xx-late-z.patch",
+      "category": "10-chip-support",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "kotn3l/Banners-Turnip",
+      "risk": "low",
+      "summary": "Uses late Z on Adreno 8xx for stencil tested draws with discard and no depth write, which hung the GPU."
+    },
+    {
+      "id": "kgsl-ubwc-7",
+      "path": "00-android-kgsl/0013-ubwc-7.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "qualcomm-linux/kgsl",
+      "risk": "low",
+      "summary": "Starts on kernels that report UBWC version 7."
+    },
+    {
+      "id": "no-scalar-alu-in-loops",
+      "path": "40-ir3-compiler/0005-no-scalar-alu-in-loops.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Computes values that are the same in all threads on the vector ALU inside loops, which avoids a wait in every iteration."
+    },
+    {
+      "id": "rotate-loops",
+      "path": "40-ir3-compiler/0006-rotate-loops.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": true,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Tests the condition of a loop at its end, one branch per iteration instead of two."
+    },
+    {
       "id": "mesa-mr-43714-sysmem-resolve-skip",
       "path": null,
       "category": "30-perf-cpu-mem",

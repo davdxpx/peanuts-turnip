@@ -23,6 +23,7 @@ machine-readable list. Each patch file names its author and source.
 | `0010-kgsl-host-ptr-accounting` | Makes the import work: right size, IO coherent, not part of the heap budget, stays mapped, same GPU and CPU address where the kernel allows it |
 | `0011-64k-windows` | Starts every buffer at a 64 KiB window on 7xx and 8xx. Partly valid windows can read as zeros there |
 | `0012-big-gpu-pages` | Aligns big buffers so the GPU can use big pages |
+| `0013-ubwc-7` | Starts on kernels that report UBWC version 7 (Adreno 845 and 850 in Qualcomm's source) |
 
 ### `10-chip-support/`
 
@@ -35,6 +36,7 @@ machine-readable list. Each patch file names its author and source.
 | `0005-a8xx-lrz-reset` | 8xx | Turns LRZ off after the end of pass flush, which can hang otherwise |
 | `0006-a8xx-bindless-invalidate` | 8xx | Uses the registers 8xx has for invalidating descriptors |
 | `0007-a845-a850-draw-params` | 845, 850 | Base vertex, base instance and draw index from vertex shader registers, which these GPUs use instead of constants |
+| `0008-a8xx-late-z` | 8xx | Late Z for stencil tested draws with discard and no depth write, which hung an Adreno 840 |
 
 ### `20-nvn-correctness/`
 
@@ -64,6 +66,14 @@ machine-readable list. Each patch file names its author and source.
 | `0013-autotune-replay-cost` | Counts that GMEM reads every draw again in each bin (`TU_AUTOTUNE_REPLAY_K`, `0` turns it off) |
 | `0014-cs-instrlen-roll` | Fewer register context rolls between dispatches |
 | `0015-lost-device-sync` | No crash in sync objects after the GPU was lost |
+| `0016-lazy-input-attachments` | Input attachment descriptors only for passes with a shader that reads them |
+| `0017-draw-state-gate` | No draw state check for draws that change descriptors, vertex buffers or constants only |
+| `0018-one-draw-state-packet` | Descriptor sets in the one draw state packet of a draw |
+| `0019-direct-push-bind` | Push descriptors without the common entry point |
+| `0020-clear-descriptors-once` | One clear per buffer descriptor instead of two |
+| `0021-keep-push-memory` | Push descriptor memory stays over a command buffer reset |
+| `0022-equal-no-depth-write` | A depth test with `EQUAL` writes nothing new, so early Z and LRZ writes stay on |
+| `0023-lrz-side-effects` | A draw with side effects and no depth write turns LRZ off for itself only |
 
 ### `40-ir3-compiler/`
 
@@ -72,6 +82,9 @@ machine-readable list. Each patch file names its author and source.
 | `0001-ir3-fewer-registers-vs-cs` | Frees registers earlier once 32 are live. Never in fragment shaders |
 | `0002-ir3-opt-max-iters-and-novs` | `IR3_OPT_MAX_ITERS`, `TU_NOVS_PREAMBLE` and the `--novs` build |
 | `0003-no-unused-safe-const` | Skips a second compile of vertex shaders that never use it |
+| `0004-2d-dispatch-tile-height` | 2D dispatches run in tiles that line up with compressed image blocks |
+| `0005-no-scalar-alu-in-loops` | Loop counters stay off the scalar ALU, which every iteration had to wait for |
+| `0006-rotate-loops` | One branch per loop iteration instead of two |
 
 ### `50-mesa-backports/`
 

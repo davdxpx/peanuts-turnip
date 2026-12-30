@@ -1,0 +1,66 @@
+Subject: tu: bind push descriptor sets directly
+SPDX-License-Identifier: GPL-3.0-only
+
+Without the way through the common entry point and the dispatch table.
+
+Idea from quickfid/Drivers (GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 2970a5a..52496af 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -5451,6 +5451,26 @@ tu_push_descriptor_set_update_layout(struct tu_device *device,
+    return VK_SUCCESS;
+ }
+ 
++/* Not through vk_common_CmdBindDescriptorSets(): games push for most draws. */
++template <chip CHIP>
++static void
++tu_bind_push_descriptor_set(struct tu_cmd_buffer *cmd,
++                            struct tu_descriptor_set *set,
++                            VkPipelineLayout layout,
++                            uint32_t set_idx,
++                            VkPipelineBindPoint bind_point)
++{
++   const VkDescriptorSet handle = tu_descriptor_set_to_handle(set);
++   const VkBindDescriptorSetsInfoKHR info = {
++      .sType = VK_STRUCTURE_TYPE_BIND_DESCRIPTOR_SETS_INFO_KHR,
++      .layout = layout,
++      .firstSet = set_idx,
++      .descriptorSetCount = 1,
++      .pDescriptorSets = &handle,
++   };
++   tu_bind_descriptor_sets<CHIP>(cmd, &info, bind_point);
++}
++
+ template <chip CHIP>
+ static void
+ tu_push_descriptor_set(struct tu_cmd_buffer *cmd,
+@@ -5485,10 +5505,7 @@ tu_push_descriptor_set(struct tu_cmd_buffer *cmd,
+    memcpy(set_mem.map, set->mapped_ptr, layout->size);
+    set->va = set_mem.iova;
+ 
+-   const VkDescriptorSet desc_set[] = { tu_descriptor_set_to_handle(set) };
+-   vk_common_CmdBindDescriptorSets(tu_cmd_buffer_to_handle(cmd), bind_point,
+-                                   info->layout, info->set, 1, desc_set, 0,
+-                                   NULL);
++   tu_bind_push_descriptor_set<CHIP>(cmd, set, info->layout, info->set, bind_point);
+ }
+ 
+ template <chip CHIP>
+@@ -5552,11 +5569,9 @@ tu_CmdPushDescriptorSetWithTemplate2KHR(
+    memcpy(set_mem.map, set->mapped_ptr, layout->size);
+    set->va = set_mem.iova;
+ 
+-   const VkDescriptorSet desc_set[] = { tu_descriptor_set_to_handle(set) };
+-   vk_common_CmdBindDescriptorSets(
+-      tu_cmd_buffer_to_handle(cmd), templ->bind_point,
+-      pPushDescriptorSetWithTemplateInfo->layout,
+-      pPushDescriptorSetWithTemplateInfo->set, 1, desc_set, 0, NULL);
++   tu_bind_push_descriptor_set<CHIP>(
++      cmd, set, pPushDescriptorSetWithTemplateInfo->layout,
++      pPushDescriptorSetWithTemplateInfo->set, templ->bind_point);
+ }
+ TU_GENX(tu_CmdPushDescriptorSetWithTemplate2KHR);
+ 

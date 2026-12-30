@@ -1,0 +1,28 @@
+Subject: tu/a8xx: late Z for stencil tested draws with discard and no depth write
+SPDX-License-Identifier: GPL-3.0-only
+
+This combination hangs the GPU, seen on an Adreno 840 by kotn3l (Banners-Turnip,
+GPL-3.0). The older workaround only covers draws inside an occlusion query and
+reads the depth compare op even when the depth test is off. Not tested on a
+device here.
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index be0a089..2504356 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -8704,6 +8704,14 @@ tu6_build_depth_plane_z_mode(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+       zmode = A6XX_LATE_Z;
+    }
+ 
++   /* a8xx hangs with it whether or not a query runs, and also when only the
++    * stencil test is on, where the depth compare op says nothing.
++    */
++   if (CHIP >= A8XX && zmode == A6XX_EARLY_Z_LATE_Z && !depth_write &&
++       (!depth_test_enable || compare_op == VK_COMPARE_OP_ALWAYS ||
++        compare_op == VK_COMPARE_OP_NEVER))
++      zmode = A6XX_LATE_Z;
++
+    if (zmode == A6XX_EARLY_Z_LATE_Z &&
+        (cmd->state.stencil_written_on_depth_fail || fs->fs.sample_shading ||
+         !vk_format_has_depth(depth_format) || !ds_test_enable)) {

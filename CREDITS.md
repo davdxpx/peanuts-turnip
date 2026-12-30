@@ -32,7 +32,8 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   `!47634`, `!47665`, `!47680`, `!47708`, `!47716`, `!47732`, `!47740`),
   lock-free KGSL retired timestamp caching, context-only
   `TU_A730_PWR_CONSTRAINT=2`, targeted 64 KiB command-stream sizing, and
-  PGO flush CFG-preservation work.
+  PGO flush CFG-preservation work, and most ideas behind the CPU patches
+  `0016` to `0021`.
 - **`MrPurple666/purple-turnip`** - Unified multi-generation A6xx/A7xx/A8xx
   AdrenoTools packaging and broad game compatibility tracking.
 - **`K11MCH1/AdrenoToolsDrivers`** - AdrenoTools release conventions, A710/A720
@@ -72,6 +73,8 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   retention/release on reset, static-to-dynamic draw state re-emission,
   Early-Z without LRZ for safe depth directions, and cached `/proc/meminfo`
   `MemAvailable` reads. The replay cost in the autotuner.
+- **kotn3l (Banners-Turnip fork, GPL-3.0)** - Found the Adreno 840 hang with
+  stencil test, discard and no depth write.
 - **Leb-Sun** - `IMapper5` (`AIMapper`) stable-C gralloc backend and AHB
   UBWC swapchain usage hints.
 - **Vauzi-17** - A710/A720/A722 small-GMEM research and A8xx register tuning

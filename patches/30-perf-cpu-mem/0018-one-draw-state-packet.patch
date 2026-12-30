@@ -1,0 +1,49 @@
+Subject: tu: put the descriptor sets into the one draw state packet of a draw
+SPDX-License-Identifier: GPL-3.0-only
+
+They had a packet of their own.
+
+Idea from quickfid/Drivers (GPL-3.0).
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 5731f74..2970a5a 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -5116,16 +5116,9 @@ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+       ));
+    }
+ 
+-   if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
++   /* The draw emits the new draw state together with the others. */
++   if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS)
+       assert(cs->cur == cs->end); /* validate draw state size */
+-      /* note: this also avoids emitting draw states before renderpass clears,
+-       * which may use the 3D clear path (for MSAA cases)
+-       */
+-      if (!(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+-         tu_cs_emit_pkt7(&cmd->draw_cs, CP_SET_DRAW_STATE, 3);
+-         tu_cs_emit_draw_state(&cmd->draw_cs, TU_DRAW_STATE_DESC_SETS, cmd->state.desc_sets);
+-      }
+-   }
+ }
+ 
+ /* We lazily emit the draw state for desciptor sets at draw time, so that we can
+@@ -9309,7 +9302,7 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       uint32_t draw_state_count =
+          util_bitcount(dynamic_draw_state_dirty) +
+          ((dirty & TU_CMD_DIRTY_SHADER_CONSTS) ? 1 : 0) +
+-         ((dirty & TU_CMD_DIRTY_DESC_SETS) ? 1 : 0) +
++         ((dirty & TU_CMD_DIRTY_DESC_SETS) ? 2 : 0) +
+          ((dirty & TU_CMD_DIRTY_VERTEX_BUFFERS) ? 1 : 0) +
+          ((dirty & TU_CMD_DIRTY_VS_PARAMS) ? 1 : 0) +
+          (dirty_fs_params ? 1 : 0) +
+@@ -9321,7 +9314,7 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       if (dirty & TU_CMD_DIRTY_SHADER_CONSTS)
+          tu_cs_emit_draw_state(cs, TU_DRAW_STATE_CONST, cmd->state.shader_const);
+       if (dirty & TU_CMD_DIRTY_DESC_SETS) {
+-         /* tu6_emit_descriptor_sets emitted the cmd->state.desc_sets draw state. */
++         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DESC_SETS, cmd->state.desc_sets);
+          tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DESC_SETS_LOAD, cmd->state.load_state);
+       }
+       if (dirty & TU_CMD_DIRTY_VERTEX_BUFFERS)
