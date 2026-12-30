@@ -1,0 +1,10 @@
+#version 460
+// SPDX-License-Identifier: GPL-3.0-only
+// every texel of a view of floats, the bits of what it returns
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D view;
+layout(binding = 1, std430) writeonly buffer Out { uvec4 texel[]; };
+void main() {
+   uvec2 p = gl_GlobalInvocationID.xy;
+   texel[p.y * 1280u + p.x] = floatBitsToUint(texelFetch(view, ivec2(p), 0));
+}
