@@ -542,7 +542,7 @@
       "affectsCacheUuid": false,
       "upstreamRef": "MR !47708",
       "risk": "medium",
-      "summary": "Adds missing UBWC format compatibility classes."
+      "summary": "Adds missing UBWC format compatibility classes, without the float formats, which gave wrong texels."
     },
     {
       "id": "mesa-mr-45752-a7xx-gen1-ir3-wa",
