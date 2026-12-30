@@ -146,9 +146,11 @@ them and drop a patch from here once Mesa has it.
 
 ## Candidates
 
-- **Shader loops without the scalar ALU, and with one branch per iteration:** up
-  to 2.2 times as fast in `verify/gpu/kinds.comp` on an Adreno 740, about as fast
-  as the proprietary driver. Ocarina of Time gets about 2% slower with both
-  (33.8 to 34.4 ms), so they stay out until I know which loops to change.
+- **Shader loops without the scalar ALU:** up to 2.2 times as fast in
+  `verify/gpu/kinds.comp` on an Adreno 740, about as fast as the proprietary
+  driver. Ocarina of Time gets 2 to 3% slower, so it stays out until I know which
+  loops to change.
+- **Shader loops with one branch per iteration:** faster in the same test, no
+  difference in Ocarina of Time.
 - **`!45973` (2-bit alpha on Adreno 8xx):** 500 lines that Mesa enables for DXVK
   only.

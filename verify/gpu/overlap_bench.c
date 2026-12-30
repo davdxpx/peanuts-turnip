@@ -82,8 +82,8 @@ int main(int argc, char **argv) {
    VkPipelineLayout pl;
    OK(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
    const int check = argc > 4 && !strcmp(argv[4], "check"), kinds = argc > 4 && !check;
-   VkPipeline pipe[9];
-   for (uint32_t i = 0; i < 9; i++) {
+   VkPipeline pipe[12];
+   for (uint32_t i = 0; i < 12; i++) {
       const VkSpecializationMapEntry me[2] = {{0, 0, 4}, {1, 4, 4}};
       const uint32_t value[2] = {kinds ? 1 : i, i};
       VkSpecializationInfo si = {2, me, 8, value};
@@ -158,10 +158,10 @@ int main(int argc, char **argv) {
       puts("");
       return 0;
    }
-   static const char *const kind_names[9] = {"32 bit integer", "float multiply-add", "special functions", "dependent loads", "independent loads", "divergent branches", "half precision", "min, max, select", "lighting math"};
+   static const char *const kind_names[12] = {"32 bit integer", "float multiply-add", "special functions", "dependent loads", "independent loads", "divergent branches", "half precision", "min, max, select", "lighting math", "load with a bounds check", "branch with some math", "math on both sides"};
    printf("device: %s, %u rounds\n", pp.deviceName, rounds);
    double base = 0;
-   for (unsigned t = 0; t < (kinds ? 9 : sizeof tests / sizeof *tests); t++) {
+   for (unsigned t = 0; t < (kinds ? 12 : sizeof tests / sizeof *tests); t++) {
       double us[REPEAT];
       const int w = kinds ? ONE : tests[t].what;
       int lowest = 0;

@@ -16,26 +16,46 @@ Peanuts Native.
 
 ## State
 
-27.0.0-pn4, 47 patches, checked on an AYN Thor (Adreno 740, system driver
-V@0676, kernel 5.15) and a Xiaomi 15 (Adreno 830, kernel 6.6). No release yet.
+27.0.0-pn5, 83 patches, checked on an AYN Thor (Adreno 740, system driver
+V@0676, kernel 5.15). No release yet.
 
-Ocarina of Time on the Thor, same scene, two runs each, about 2180 draws:
+Ocarina of Time on the Thor at 680 MHz, the same scene with about 2150 draws,
+two runs each in one session on 2026-12-29:
 
-| Driver | GPU time per frame (median) | FPS |
-| --- | --- | --- |
-| 27.0.0-pn3 | 35.9 / 36.1 ms | 26.3 / 26.2 |
-| 27.0.0-pn4 | 35.3 / 35.2 ms | 26.6 / 26.8 |
+| Driver | GPU time per frame (median) |
+| --- | --- |
+| 27.0.0-pn5 | 34.8 / 34.5 ms |
+| StevenMXZ v27.0.0-R4-patch | 35.5 / 35.5 ms |
+| Evenwake | 36.2 / 35.9 ms |
+| Banners-Turnip v27.0.0-20261229-r3 | 37.0 / 37.2 ms |
+| MrPurple T31v2 | 38.1 / 38.1 ms |
 
-- Mario Kart 8 Deluxe, Super Mario Odyssey and Legends Z-A run without a GPU
-  hang or a crash, and the Peanuts Native conformance app passes 18 of 18 on
-  the Thor.
-- `verify/host_ptr_test.c` passes on both devices. In pn1 to pn3 every host
-  pointer import failed.
-- On the Adreno 830 only that test has run so far, no game.
-- Adreno 845 and 850 are experimental. The driver starts on a simulated 845 and
-  writes correct draw commands (`verify/sim`), but I have no device, and no game
-  has run on one with this driver. If you have such a phone, I am looking for
-  testers.
+One game on one device, so other games can look different. pn5 had 72 of its 83
+patches then, and later runs are at 34.4 to 34.8 ms. This driver uses ideas and
+patches from several of the others, see `CREDITS.md`.
+
+What the driver costs the CPU, measured without a game by
+`verify/record/record_bench.c` (430 render passes and 4000 draws):
+
+| Driver | CPU time per frame |
+| --- | --- |
+| 27.0.0-pn5 | 2.88 ms |
+| StevenMXZ v27.0.0-R4-patch | 3.05 ms |
+| Banners-Turnip v27.0.0-20261229-r3 | 3.09 ms |
+| 27.0.0-pn4 | 3.12 ms |
+| Evenwake | 3.21 ms |
+| MrPurple T31v2 | 3.30 ms |
+
+- Mario Kart 8 Deluxe and Super Mario Odyssey run at 60 fps, Legends Z-A runs at
+  30 fps, all without a GPU hang or a crash. The Peanuts Native conformance app
+  passes 18 of 18.
+- `universal` is as fast as `a7xx-opt` in the game (34.4 and 34.5 ms). It takes
+  0.9% more CPU time in the driver. If in doubt, use `universal`.
+- **Adreno 845:** Breath of the Wild ran for 11 minutes on a tester's phone with a
+  pn4 test build, without a GPU error. Still experimental.
+- **Adreno 830:** only `verify/host_ptr_test.c` has run, no game.
+- **Adreno 6xx and the other 8xx:** only checked on simulated GPUs. If you have
+  such a phone, I am looking for testers.
 
 ## Peanuts Native Integration
 

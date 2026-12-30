@@ -20,6 +20,9 @@ void main() {
       case 6u: { mediump vec4 h = f; h = h * h.yzwx + vec4(0.25); h = min(h, vec4(1.0)); f = h; } break; // half precision allowed
       case 7u: f = max(f, vec4(i & 7u)) - min(f.yzwx, 0.5); f = mix(f, f.zwxy, greaterThan(f, vec4(0.5))); break;             // min, max, select
       case 8u: f = normalize(f + 0.1) * dot(f.xyz, f.yzw) + cross(f.xyz, f.zxy).xyzz; f = clamp(f, 0.0, 1.0); break;          // vector math of lighting
+      case 9u: { uint k = (v * 17u + i) & 131071u; if (k < 65536u + (rounds & 1u)) v += data[k]; else v += 3u; } break;       // a load with a bounds check
+      case 10u: if ((v & 1u) == 0u) { f = f * f.yzwx + 0.25; f = fract(f * 1.7 + f.wzyx); v += uint(f.x * 8.0); } v = v * 5u + 1u; break; // a branch with some math in it
+      case 11u: if ((v & 1u) == 0u) { v = v / 3u + 7u; v ^= v << 5; } else { v = v * 9u + (v >> 3); v ^= v >> 7; } break;     // both sides do something
       }
    }
    data[base + (gl_WorkGroupID.x & 1023u) * 64u + gl_LocalInvocationIndex] = v + floatBitsToUint(f.x + f.y + f.z + f.w);
