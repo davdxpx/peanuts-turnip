@@ -1,0 +1,26 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-only
+// One kind of work per pipeline, for compiler comparisons with overlap_bench.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) buffer B { uint data[]; };
+layout(push_constant) uniform P { uint base; uint rounds; };
+layout(constant_id = 0) const uint VARIANT = 1;
+layout(constant_id = 1) const uint KIND = 0;
+void main() {
+   uint v = gl_GlobalInvocationID.x * 7u + gl_GlobalInvocationID.y + VARIANT;
+   vec4 f = vec4(v & 255u, v & 15u, v & 7u, v & 3u) * 0.01;
+   for (uint i = 0u; i < rounds; i++) {
+      switch (KIND) {
+      case 0u: v = v * 1664525u + 1013904223u + (v >> 13); break;                                    // 32 bit integer
+      case 1u: f = f * f.yzwx + vec4(0.25, 0.5, 0.125, 0.75); f = f.wxyz * 0.5 + f; f = fract(f); break; // float multiply-add
+      case 2u: f.x = inversesqrt(f.x + 1.5); f.y = sqrt(f.y * f.x + 0.5); f.z = 1.0 / (f.z + f.y); f.w = exp2(f.w - f.z); break; // special functions
+      case 3u: v += data[(v * 17u + i) & 65535u]; break;                                             // one load that depends on the last
+      case 4u: v += data[(gl_GlobalInvocationID.x + i * 64u) & 65535u] + data[(gl_GlobalInvocationID.y + i * 128u) & 65535u] + data[(i * 3u) & 65535u]; break; // independent loads
+      case 5u: if ((v & 3u) == 0u) f.x += f.y * 0.5; else if ((v & 3u) == 1u) f.y = f.x * f.z + 0.1; v = v * 5u + 1u; break;  // branches that differ between threads
+      case 6u: { mediump vec4 h = f; h = h * h.yzwx + vec4(0.25); h = min(h, vec4(1.0)); f = h; } break; // half precision allowed
+      case 7u: f = max(f, vec4(i & 7u)) - min(f.yzwx, 0.5); f = mix(f, f.zwxy, greaterThan(f, vec4(0.5))); break;             // min, max, select
+      case 8u: f = normalize(f + 0.1) * dot(f.xyz, f.yzw) + cross(f.xyz, f.zxy).xyzz; f = clamp(f, 0.0, 1.0); break;          // vector math of lighting
+      }
+   }
+   data[base + (gl_WorkGroupID.x & 1023u) * 64u + gl_LocalInvocationIndex] = v + floatBitsToUint(f.x + f.y + f.z + f.w);
+}

@@ -1,0 +1,37 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-only
+// Loops of every shape I could think of. All results are integers and every invocation writes only its
+// own words, so two correct drivers give the same buffer.
+#extension GL_KHR_shader_subgroup_vote : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) buffer B { uint data[]; };
+layout(push_constant) uniform P { uint base; uint rounds; };
+shared uint total;
+uint mix32(uint x) { x ^= x >> 15; x *= 0x2c1b3c6du; x ^= x >> 12; x *= 0x297a2d39u; return x ^ (x >> 15); }
+void main() {
+   const uint id = gl_WorkGroupID.x * 64u + gl_LocalInvocationIndex, seed = mix32(id + 1u);
+   uint r[8] = uint[8](seed, seed, seed, seed, seed, seed, seed, seed);
+   // 0: same count for all, may be zero
+   for (uint i = 0u; i < (rounds & 15u); i++) r[0] = r[0] * 3u + i;
+   for (uint i = 0u; i < (rounds >> 30); i++) r[0] = 0u;
+   // 1: a count that differs between threads, with zero
+   for (uint i = 0u; i < (seed & 15u); i++) r[1] = mix32(r[1] + i);
+   // 2: break and continue
+   for (uint i = 0u; i < 40u; i++) { if ((r[2] & 7u) == i % 8u) continue; r[2] = mix32(r[2] ^ i); if ((r[2] & 31u) == 3u) break; r[2] += 7u; }
+   // 3: nested, the inner count depends on the outer one and on the thread
+   for (uint i = 0u; i < 6u + (rounds & 1u); i++) { for (uint j = i; j < (seed >> 8 & 7u) + i; j++) { r[3] += i * j; if ((r[3] & 63u) == 9u) break; } r[3] = r[3] * 5u + 1u; }
+   // 4: do while, and a while whose condition has work in it
+   uint n = seed & 1023u; do { n = (n & 1u) == 0u ? n / 2u : 3u * n + 1u; r[4] += n; } while (n > 1u && (r[4] & 255u) != 77u);
+   while ((r[4] = mix32(r[4])) % 11u != 0u) r[4] += 13u;
+   // 5: two counters, compared with each other
+   for (uint a = 0u, b = 50u + (seed & 3u); a < b; a += 3u, b -= 1u + (a & 1u)) r[5] = r[5] * 31u + (b - a);
+   // 6: subgroup operations inside a loop with threads that leave early
+   for (uint i = 0u; i < 1u + (gl_LocalInvocationIndex & 7u); i++) { if (subgroupAny((r[6] & 1u) != 0u)) r[6] += 1u; else r[6] += 2u; r[6] = mix32(r[6]) & 0xffffu; }
+   if (gl_SubgroupSize != 64u) r[6] = 0u;   // depends on the size of a subgroup, compare only equal ones
+   // 7: shared memory and a barrier in a loop
+   if (gl_LocalInvocationIndex == 0u) total = 0u;
+   barrier();
+   for (uint i = 0u; i < 3u + (rounds & 3u); i++) { atomicAdd(total, (seed & 255u) + i); barrier(); r[7] = r[7] * 9u + total; barrier(); }
+   for (uint k = 0u; k < 8u; k++) data[base + id * 8u + k] = r[k];
+}
