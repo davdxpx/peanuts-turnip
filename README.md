@@ -16,7 +16,7 @@ Peanuts Native.
 
 ## State
 
-27.0.0-pn10, 86 patches, checked on an AYN Thor (Adreno 740, system driver
+27.0.0-pn11, 86 patches, checked on an AYN Thor (Adreno 740, system driver
 V@0676, kernel 5.15). No release yet.
 
 In `turnip-voot2`, both `pn8` and `pn9` showed intermittent bright white
@@ -118,6 +118,21 @@ for dispatches and compute shaders give the same with pn9. With pn10
 (`universal`), all four suites pass with zero crashes and zero GPU faults:
 `image` 10734 pass / 0 fail, `disp` 3450 pass / 0 fail, `sgfx` 5250 pass / 0
 fail, and `compute` 8277 pass / 21 fail (all `VK_ERROR_EXTENSION_NOT_PRESENT`).
+
+pn11 is pn10 with two fixes: `20-nvn-correctness/0006-scan-loop-exit.patch`
+keeps a `nop` when `opt_jump()` removes the sole fallthrough jump of a scan-loop
+exit block (so `mark_jp()` never receives an empty block on unmerged shaders
+with a subgroup scan at the end of a branch; reproduced across Adreno 730, 740,
+750, and 840, and verified 72 of 72 host compiles plus 38 of 38 `groups_check`
+cases including `merge_small_workgroups=0` on the Thor), and
+`30-perf-cpu-mem/0025-merge-small-workgroups.patch` adds a preventive WFI before
+`CP_WAIT_FOR_ME` on Adreno 8xx in `tu_emit_merged_indirect_size()`. On the Thor,
+both cold (`0 bytes read`) and warm (`42,958,021 bytes read`, 1530 shaders)
+Ocarina of Time cache runs rendered cleanly at 33.3 / 33.1 ms GPU time,
+conformance passed 18 of 18 on repeat (`mem.leak_10k`: 0 B after an initial
+65,536 B flake), and Khronos `disp` (3450 pass / 0 fail) and `compute` (8277
+pass / 21 fail, all `VK_ERROR_EXTENSION_NOT_PRESENT`) matched `pn10`. See
+[docs/validation/pn11.md](docs/validation/pn11.md).
 
 Against Qualcomm's driver on the Thor (V@0676), 2026-12-30, two runs each, every
 start at a GPU temperature of 50 to 56 degrees, pictures compared:

@@ -80,7 +80,8 @@ those two rows separate rather than pooling them.
 | [pn7](pn7.md) | `27.0.0-pn7-test1` | `ae0b2c6` | 84 | GPL-3.0-only | `armv8-a` | 10,354,865 B | UBWC until foreign view (127 ok, 0 BAD); CTS `image` pass |
 | [pn8](pn8.md) | `27.0.0-pn8-test1` | `1b35bb0` | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | Subgroup scan 81/81; merged workgroups; **white streaks in `voot2`** |
 | [pn9](pn9.md) | `27.0.0-pn9-test1` | `ca7babc` | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | 2D x/y pairing; `regv9` `mem.leak_10k` FAIL; **white streaks in `voot2`** |
-| [pn10](pn10.md) | `27.0.0-pn10` | fix commit | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | Fixes `pn8`/`pn9` cache deserialization bug; cold+warm OoT clean; 18/18 conf |
+| [pn10](pn10.md) | `27.0.0-pn10` | `b169b8f` | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | Fixes `pn8`/`pn9` cache bug; all 4 CTS pass; `0006` empty-block bug found later |
+| [pn11](pn11.md) | `27.0.0-pn11` | fix commit | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | Fixes `0006` scan-loop exit (`72/72` host); `38/38` Thor; cold+warm OoT clean; 18/18 conf |
 
 ## Cross-Version Lab Benchmarks (`turnip-vlab`)
 

@@ -154,7 +154,7 @@ index 63ce859..8dc8841 100644
  
  struct ir3_shader_output {
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index f2dc638..704db3f 100644
+index f2dc638..7f3b2ec 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -10701,11 +10701,28 @@ struct tu_dispatch_info
@@ -188,7 +188,7 @@ index f2dc638..704db3f 100644
     unsigned subgroup_shift = util_logbase2(subgroup_size);
  
     return (struct ir3_driver_params_cs) {
-@@ -10717,13 +10734,198 @@ build_driver_params_cs(const struct ir3_shader_variant *variant,
+@@ -10717,13 +10734,200 @@ build_driver_params_cs(const struct ir3_shader_variant *variant,
        .base_group_y = info->offsets[1],
        .base_group_z = info->offsets[2],
        .subgroup_size = subgroup_size,
@@ -225,6 +225,8 @@ index f2dc638..704db3f 100644
 +   cs->mem_to_reg(SP_CS_KERNEL_GROUP_X(CHIP), iova);
 +   cs->mem_to_reg(SP_CS_KERNEL_GROUP_Y(CHIP), iova + 4);
 +   cs->mem_to_reg(SP_CS_KERNEL_GROUP_Z(CHIP), iova + 8);
++   if (CHIP >= A8XX)
++      tu_cs_emit_wfi(cs);
 +   tu_cs_emit_pkt7(cs, CP_WAIT_FOR_ME, 0);
 +
 +   /* scratch = groups * size, for each dimension */
@@ -388,7 +390,7 @@ index f2dc638..704db3f 100644
  template <chip CHIP>
  static void
  tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
-@@ -10750,7 +10952,7 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+@@ -10750,7 +10954,7 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
  
        if (!info->indirect) {
           struct ir3_driver_params_cs driver_params =
@@ -397,7 +399,7 @@ index f2dc638..704db3f 100644
  
           assert(num_consts <= dword_sizeof(driver_params));
  
-@@ -10831,7 +11033,7 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+@@ -10831,7 +11035,7 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
  
        if (!info->indirect) {
           struct ir3_driver_params_cs driver_params =
@@ -406,7 +408,7 @@ index f2dc638..704db3f 100644
  
           assert(num_consts <= dword_sizeof(driver_params));
  
-@@ -10934,6 +11136,7 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+@@ -10934,6 +11138,7 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
  
     struct tu_cs *cs = &cmd->cs;
     struct tu_shader *shader = cmd->state.shaders[MESA_SHADER_COMPUTE];
@@ -414,7 +416,7 @@ index f2dc638..704db3f 100644
  
     bool emit_instrlen_workaround =
        shader->variant->instrlen >
-@@ -10995,8 +11198,24 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+@@ -10995,8 +11200,24 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
  
     tu_set_render_mode<CHIP>(cs, {RM6_COMPUTE});
  
@@ -441,7 +443,7 @@ index f2dc638..704db3f 100644
  
     if (CHIP >= A7XX) {
        bool num_groups_known = !info->indirect && !info->unaligned;
-@@ -11121,20 +11340,22 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+@@ -11121,20 +11342,22 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
                                                        .localsizez = last_local_size[2] - 1));
        }
     } else {
@@ -466,7 +468,7 @@ index f2dc638..704db3f 100644
                                                        .localsizey = local_size[1] - 1,
                                                        .localsizez = local_size[2] - 1));
        }
-@@ -11149,7 +11370,9 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+@@ -11149,7 +11372,9 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
        trace_start_compute_indirect(&cmd->trace, cs, cmd, info->unaligned,
                                     const_cast<char *>(shader->variant->blake3_str));
  
@@ -477,7 +479,7 @@ index f2dc638..704db3f 100644
           tu_cs_emit_pkt7(cs, CP_RUN_OPENCL, 1);
           tu_cs_emit(cs, 0x00000000);
        } else {
-@@ -11186,9 +11409,9 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+@@ -11186,9 +11411,9 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
        } else {
           tu_cs_emit_pkt7(cs, CP_EXEC_CS, 4);
           tu_cs_emit(cs, 0x00000000);
