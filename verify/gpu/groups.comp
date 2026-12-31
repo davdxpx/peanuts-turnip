@@ -1,0 +1,18 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//
+// Writes down what every invocation is told about its place. Built with -DX= -DY= -DZ= (the workgroup).
+layout(local_size_x = X, local_size_y = Y, local_size_z = Z) in;
+layout(set = 0, binding = 0, std430) buffer B { uint count; uint wrong; uint data[]; };
+layout(push_constant) uniform P { uvec3 size; uint pad; uvec3 base; };   // of the whole dispatch, in invocations
+void main() {
+   const uvec3 g = gl_GlobalInvocationID - base * gl_WorkGroupSize;
+   bool ok = gl_GlobalInvocationID == gl_WorkGroupID * gl_WorkGroupSize + gl_LocalInvocationID;
+   ok = ok && all(lessThan(gl_LocalInvocationID, gl_WorkGroupSize)) && all(lessThan(g, size));
+   ok = ok && gl_LocalInvocationIndex == (gl_LocalInvocationID.z * Y + gl_LocalInvocationID.y) * X + gl_LocalInvocationID.x;
+   ok = ok && gl_NumWorkGroups * gl_WorkGroupSize == size;
+   atomicAdd(count, 1u);
+   if (!ok) atomicAdd(wrong, 1u);
+   if (all(lessThan(g, size))) data[(g.z * size.y + g.y) * size.x + g.x] += gl_LocalInvocationIndex + 1u;
+}

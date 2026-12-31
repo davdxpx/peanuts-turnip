@@ -1,0 +1,72 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_vote : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_KHR_shader_subgroup_shuffle_relative : require
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//
+// Like groups.comp, for a workgroup that is one subgroup: shared memory, barriers and subgroup operations must
+// not see anything of another workgroup. Built with -DX= (a power of two up to 64). Odd invocations and the ones
+// of every third workgroup go other ways, so that the operations also run with a part of the threads.
+layout(local_size_x = X) in;
+layout(set = 0, binding = 0, std430) buffer B { uint count; uint wrong; uint data[]; };
+layout(push_constant) uniform P { uvec3 size; uint pad; uvec3 base; };
+shared uint slot[X];
+shared uint total;
+uint value(uint wg, uint i) { return wg * 977u + i * i * 31u + 5u; }
+void main() {
+   const uint i = gl_LocalInvocationIndex, wg = gl_WorkGroupID.x + gl_WorkGroupID.y * 131u + gl_WorkGroupID.z * 7919u;
+   const uint v = value(wg, i);
+   uint sum = 0u, before = 0u, most = 0u, odd = 0u, first_odd = X;
+   for (uint k = 0u; k < X; k++) {
+      const uint w = value(wg, k);
+      sum += w; most = max(most, w);
+      if (k < i) before += w;
+      if ((k & 1u) != 0u) { odd += w; }
+   }
+   uint bad = 0u;
+   if (gl_SubgroupInvocationID != i || gl_SubgroupID != 0u || gl_NumSubgroups != 1u) bad |= 1u;
+   if (subgroupAdd(v) != sum || subgroupMax(v) != most) bad |= 2u;
+   if (subgroupExclusiveAdd(v) != before || subgroupInclusiveAdd(v) != before + v) bad |= 4u;
+   if (subgroupBallotBitCount(subgroupBallot(true)) != X) bad |= 8u;
+   if (subgroupBallotExclusiveBitCount(subgroupBallot(true)) != i) bad |= 16u;
+   if (subgroupShuffle(v, X - 1u - i) != value(wg, X - 1u - i)) bad |= 32u;
+   if (subgroupBroadcastFirst(v) != value(wg, 0u) || subgroupBroadcast(v, X / 2u) != value(wg, X / 2u)) bad |= 64u;
+   if (!subgroupAllEqual(wg) || subgroupAllEqual(i) || !subgroupAll(i < X) || subgroupAny(i >= X) || !subgroupAny(i == X - 1u)) bad |= 128u;
+   const uint up = subgroupShuffleUp(v, 1u);   // by all, or the neighbour would not be there to read from
+   if (i > 0u && up != value(wg, i - 1u)) bad |= 256u;
+   if ((i & 1u) != 0u) {   // with half of the threads
+      if (subgroupAdd(v) != odd || subgroupElect() != (i == 1u) || subgroupBallot(true).x != (X == 64 ? 0xaaaaaaaau : 0xaaaaaaaau >> (32 - min(X, 32)))) bad |= 512u;
+   }
+   if (wg % 3u == 0u) {     // a way that other workgroups do not take
+      for (uint k = 0u; k <= wg % 5u; k++) if (subgroupMin(v + k) != value(wg, 0u) + k) bad |= 1024u;
+   }
+   uint others = 0u, odds = 0u, branch = 0u;   // operations that are the last thing in a branch
+   for (uint k = 0u; k < i; k++) if ((k & 1u) == (i & 1u)) others += value(wg, k);
+   if ((i & 1u) != 0u) branch = subgroupExclusiveAdd(v);
+   else branch = subgroupInclusiveAdd(v) - v;
+   if (branch != others) bad |= 8192u;
+   if ((i & 1u) != 0u) odds = subgroupExclusiveMax(v);
+   uint top = 0u;
+   for (uint k = 1u; k < i; k += 2u) top = max(top, value(wg, k));
+   if ((i & 1u) != 0u && odds != top) bad |= 16384u;
+   uint bits = 0u, above = 0u;   // a ballot has room for the whole subgroup of the API
+   for (uint k = 0u; k < gl_SubgroupSize; k++) {
+      if (subgroupBallotBitExtract(subgroupBallot(true), k)) bits++;
+      if (subgroupBallotBitExtract(gl_SubgroupGeMask, k)) above++;
+   }
+   if (bits != X || above != gl_SubgroupSize - i || gl_SubgroupSize < X) bad |= 4096u;
+   slot[i] = v;
+   if (i == 0u) total = 0u;
+   barrier();
+   atomicAdd(total, slot[(i + 1u) % X]);
+   barrier();
+   if (total != sum || slot[X - 1u - i] != value(wg, X - 1u - i)) bad |= 2048u;
+   atomicAdd(count, 1u);
+   if (bad != 0u) { atomicAdd(wrong, 1u); atomicOr(count, 0x80000000u); }
+   const uvec3 g = gl_GlobalInvocationID - base * gl_WorkGroupSize;
+   if (all(lessThan(g, size))) data[(g.z * size.y + g.y) * size.x + g.x] += i + 1u + (bad << 16);
+}

@@ -1,0 +1,33 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//
+// How many workgroups run at the same time? Every thread follows a chain of loads and mostly waits, so
+// the time falls with the number of groups the GPU holds at once. Built with -DWG=<threads in a group>.
+// KIND 0 only warms up, 1 to 6 keep more and more vec4 registers alive, 7 to 11 use more shared memory.
+#ifndef WG
+#define WG 64
+#endif
+layout(local_size_x = WG) in;
+layout(set = 0, binding = 0, std430) buffer B { uint data[]; };
+layout(push_constant) uniform P { uint base; uint rounds; };
+layout(constant_id = 1) const uint KIND = 1;
+const uint LIVE = KIND == 2 ? 10 : KIND == 3 ? 14 : KIND == 4 ? 21 : KIND == 5 ? 28 : KIND == 6 ? 44 : 1;
+const uint WORDS = KIND == 7 ? 512 : KIND == 8 ? 1024 : KIND == 9 ? 2048 : KIND == 10 ? 2120 : KIND == 11 ? 4096 : 1;
+shared uint pad[WORDS];
+void main() {
+   uint v = gl_GlobalInvocationID.x * 7u + gl_GlobalInvocationID.y * 131u;
+   if (KIND == 0) {
+      for (uint i = 0u; i < rounds; i++) v = v * 1664525u + 1013904223u + (v >> 13);
+      data[base + gl_LocalInvocationIndex] = v;
+      return;
+   }
+   vec4 live[LIVE];
+   for (uint i = 0u; i < LIVE; i++) live[i] = uintBitsToFloat(uvec4(data[v + i & 0x1ffffu], v + i, v ^ i, v * (i + 3u)));
+   if (KIND >= 7) pad[gl_LocalInvocationIndex * (WORDS / WG)] = v;
+   for (uint i = 0u; i < rounds; i++) v = (data[v & 0x1ffffu] + v * 1664525u + 1013904223u) >> 3;
+   vec4 sum = vec4(uintBitsToFloat(v));
+   for (uint i = 0u; i < LIVE; i++) sum = sum * live[i] + live[i].yzwx;
+   if (KIND >= 7) v += pad[(v & (WG - 1u)) * (WORDS / WG)];
+   data[0x1ffffu - gl_LocalInvocationIndex] = v + floatBitsToUint(sum.x + sum.y + sum.z + sum.w);
+}
