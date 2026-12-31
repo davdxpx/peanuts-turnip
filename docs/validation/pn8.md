@@ -13,7 +13,8 @@
 > reproduced the streaks with default settings (`ab_on1` corrupted, `ab_on2`
 > clean) and cleared them in both `FD_DEV_FEATURES=merge_small_workgroups=0`
 > runs (`ab_off1`, `ab_off2` clean), linking the regression to
-> `30-perf-cpu-mem/0025-merge-small-workgroups.patch` (root cause open).
+> `30-perf-cpu-mem/0025-merge-small-workgroups.patch`. **Fixed in
+> [pn10](pn10.md)** (`cs_merge_shift` dropped on shader-cache deserialize).
 
 ## What Is New
 
@@ -117,8 +118,9 @@ above. Only one summary-only entry exists for `pn8`:
   screenshots (`r2_v8_50s.png`, `r2_v8_85s.png`). Clean in `turnip-voot1`.
   Confirmed intermittent in `30-perf-cpu-mem/0025-merge-small-workgroups.patch`
   via ABBA on `pn9` (`turnip-v9-streak-ab`: `ab_on1` corrupted, `ab_on2` clean,
-  `ab_off1`/`ab_off2` clean with `FD_DEV_FEATURES=merge_small_workgroups=0`);
-  root cause open.
+  `ab_off1`/`ab_off2` clean with `FD_DEV_FEATURES=merge_small_workgroups=0`).
+  **Fixed in [pn10](pn10.md)** (`cs_merge_shift` dropped on shader-cache
+  deserialize, shrinking shared memory to 2 KB on warm cache hits).
 - **Measured:** `100 draws of 8000 triangles, depth only` (3871.1 us) remains
   1.73x slower than Qualcomm `vsys` (2238.8 us).
 - **Measured:** `kinds | lighting math` (14691.6 us) beats `pn7` (17795.8 us)

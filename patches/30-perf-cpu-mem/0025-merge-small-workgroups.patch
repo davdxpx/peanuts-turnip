@@ -110,6 +110,19 @@ index 01267d3..fb293e6 100644
     case nir_intrinsic_load_subgroup_invocation:
        assert(ctx->compiler->info->props.has_getfiberid);
        dst[0] = ir3_GETFIBERID(b);
+diff --git a/src/freedreno/ir3/ir3_disk_cache.cpp b/src/freedreno/ir3/ir3_disk_cache.cpp
+index 570eb3b..654e488 100644
+--- a/src/freedreno/ir3/ir3_disk_cache.cpp
++++ b/src/freedreno/ir3/ir3_disk_cache.cpp
+@@ -80,6 +80,8 @@ ir3_disk_cache_init_shader_key(struct ir3_compiler *compiler,
+                      sizeof(shader->options.real_wavesize));
+    _mesa_blake3_update(&ctx, &shader->options.nir_options,
+                      sizeof(shader->options.nir_options));
++   _mesa_blake3_update(&ctx, &shader->options.cs_merge_shift,
++                     sizeof(shader->options.cs_merge_shift));
+ 
+    /* Note that on some gens stream-out is lowered in ir3 to stg.  For later
+     * gens we maybe don't need to include stream-out in the cache key.
 diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
 index 22e4e5c..32d00f8 100644
 --- a/src/freedreno/ir3/ir3_nir.c
@@ -478,10 +491,10 @@ index f2dc638..704db3f 100644
  
        trace_end_compute(&cmd->trace, cs);
 diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
-index d481738..5ab548b 100644
+index d481738..2e443f3 100644
 --- a/src/freedreno/vulkan/tu_shader.cc
 +++ b/src/freedreno/vulkan/tu_shader.cc
-@@ -2433,6 +2433,23 @@ tu6_emit_xs_constants(
+@@ -2433,6 +2433,24 @@ tu6_emit_xs_constants(
     }
  }
  
@@ -491,6 +504,7 @@ index d481738..5ab548b 100644
 +uint32_t
 +tu_cs_cntl_1(const struct ir3_shader_variant *v, unsigned merge_shift)
 +{
++   assert(merge_shift <= v->shader_options.cs_merge_shift);
 +   const unsigned size =
 +      v->shared_size >> (v->shader_options.cs_merge_shift - merge_shift);
 +   const enum a6xx_const_ram_mode mode =
@@ -505,7 +519,7 @@ index d481738..5ab548b 100644
  template <chip CHIP>
  static void
  tu6_emit_cs_config(struct tu_cs *cs,
-@@ -2456,18 +2473,12 @@ tu6_emit_cs_config(struct tu_cs *cs,
+@@ -2456,18 +2474,12 @@ tu6_emit_cs_config(struct tu_cs *cs,
  
     tu_crb crb = cs->crb(0);
  
@@ -529,7 +543,7 @@ index d481738..5ab548b 100644
  
     uint32_t local_invocation_id =
        ir3_find_sysval_regid(v, SYSTEM_VALUE_LOCAL_INVOCATION_ID);
-@@ -3434,6 +3445,7 @@ tu_shader_cache_process_blob(IO &io, struct tu_shader *shader)
+@@ -3434,10 +3446,15 @@ tu_shader_cache_process_blob(IO &io, struct tu_shader *shader)
     io.bytes(&shader->const_state, sizeof(shader->const_state));
     io.bytes(shader->dynamic_descriptor_sizes, sizeof(shader->dynamic_descriptor_sizes));
     io.u32(shader->view_mask);
@@ -537,7 +551,15 @@ index d481738..5ab548b 100644
     io.u8(shader->active_desc_sets);
     io.boolean(shader->per_layer_viewport);
  
-@@ -3495,6 +3507,539 @@ tu_shader_deserialize(struct vk_pipeline_cache *cache,
+    io.variant(shader->variant);
++   if constexpr (!IO::is_write()) {
++      const_cast<struct ir3_shader_variant *>(shader->variant)->shader_options.cs_merge_shift =
++         shader->wg_merge_shift;
++   }
+ 
+    uint8_t has_safe_const;
+    if constexpr (IO::is_write())
+@@ -3495,6 +3512,539 @@ tu_shader_deserialize(struct vk_pipeline_cache *cache,
     return &shader->base;
  }
  
@@ -1077,7 +1099,7 @@ index d481738..5ab548b 100644
  void
  tu_lower_nir(struct tu_device *dev,
               nir_shader *nir,
-@@ -3636,6 +4181,8 @@ tu_lower_nir(struct tu_device *dev,
+@@ -3636,6 +4186,8 @@ tu_lower_nir(struct tu_device *dev,
                    chunk_size);
        }
  
@@ -1086,7 +1108,7 @@ index d481738..5ab548b 100644
        const struct nir_lower_compute_system_values_options compute_sysval_options = {
           .has_base_workgroup_id = true,
        };
-@@ -3694,6 +4241,7 @@ tu_shader_create(struct tu_device *dev,
+@@ -3694,6 +4246,7 @@ tu_shader_create(struct tu_device *dev,
        return VK_ERROR_OUT_OF_HOST_MEMORY;
  
     shader->per_layer_viewport = info->per_layer_viewport;
@@ -1094,7 +1116,7 @@ index d481738..5ab548b 100644
  
     if (nir->info.stage == MESA_SHADER_FRAGMENT &&
         key->fdm_per_layer) {
-@@ -3754,6 +4302,7 @@ tu_shader_create(struct tu_device *dev,
+@@ -3754,6 +4307,7 @@ tu_shader_create(struct tu_device *dev,
        .push_consts_dwords = shader->const_state.push_consts.dwords,
        .const_allocs = const_allocs,
        .nir_options = nir_options,

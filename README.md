@@ -16,7 +16,7 @@ Peanuts Native.
 
 ## State
 
-27.0.0-pn9, 86 patches, checked on an AYN Thor (Adreno 740, system driver
+27.0.0-pn10, 86 patches, checked on an AYN Thor (Adreno 740, system driver
 V@0676, kernel 5.15). No release yet.
 
 In `turnip-voot2`, both `pn8` and `pn9` showed intermittent bright white
@@ -25,6 +25,10 @@ see [docs/validation/pn9.md](docs/validation/pn9.md). An ABBA check on `pn9`
 (`turnip-v9-streak-ab`) reproduced the streaks with default settings
 (`ab_on1` corrupted, `ab_on2` clean) and cleared them in both runs with
 `FD_DEV_FEATURES=merge_small_workgroups=0` (`ab_off1` and `ab_off2` clean).
+`pn10` fixes the cause (`cs_merge_shift` was lost when a compute shader loaded
+from the shader cache, shrinking shared memory to 2 KB). Both cold and warm
+cache runs on the Thor are clean; see
+[docs/validation/pn10.md](docs/validation/pn10.md).
 
 Ocarina of Time on the Thor at 680 MHz, the same scene with about 2150 draws,
 two runs each in one session on 2026-12-29:
@@ -94,6 +98,18 @@ pn9 is pn8 with one change: 2D shaders that run several workgroups as one
 calculate x and y in pairs again. With pn8 the main shader of the frame
 generation in Peanuts Native took 1.49 ms, with pn9 it takes 1.45 ms, as with
 pn7. All compute shaders in Ocarina of Time take 13.1 ms with it, in one run.
+
+pn10 is pn9 with one fix in `30-perf-cpu-mem/0025-merge-small-workgroups.patch`:
+`v->shader_options.cs_merge_shift` was not restored when a compute shader was
+loaded from the shader disk cache, so every cached shader with shared memory ran
+with only 2 KB enabled (`SP_CS_CNTL_1.SHARED_SIZE = 1`) and overwrote offset 0.
+`pn10` restores `cs_merge_shift` on deserialize, asserts `merge_shift <=
+cs_merge_shift`, and hashes `cs_merge_shift` into the ir3 disk cache key. On the
+Thor (`turnip-u10-cache`), both a cold run (`0 bytes read`) and a warm cache hit
+(`39,290,285 bytes read`, 1439 shaders) rendered cleanly at 33.3 ms GPU time
+(median around 2150 draws). `turnip-u10` passed 81 of 81 dispatches on all 13
+groups and subgroup cases (plus `thread64`) for both `universal` and `a7xx-opt`,
+and `turnip-reg-u10` passed 18 of 18 conformance tests (`mem.leak_10k`: 0 B).
 
 Khronos tests with pn8: 5250 for subgroups in graphics shaders and 3450 for
 dispatches pass, no failures, the same as with pn7. Of 8298 for compute shaders,
@@ -171,7 +187,7 @@ See [`config/mesa.lock.json`](config/mesa.lock.json):
 - [`docs/PGO.md`](docs/PGO.md) - `a7xx-pgo` trace collection, merging, rebuild, and A/B validation.
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) - Known A6xx/A7xx/A8xx issues, env overrides, and fixes.
 - [`docs/RELEASE.md`](docs/RELEASE.md) - Pre-release gates, manifest layout, and tagging checklist.
-- [docs/validation/README.md](docs/validation/README.md) - Per-version measurements, correctness checks, tester runs, and open regressions from pn1 to pn9.
+- [docs/validation/README.md](docs/validation/README.md) - Per-version measurements, correctness checks, tester runs, and open regressions from pn1 to pn10.
 
 ## Quick Start
 

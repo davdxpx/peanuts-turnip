@@ -1,6 +1,6 @@
 # Validation: `pn9`
 
-[Back to overview](README.md) | Prev: [pn8](pn8.md)
+[Back to overview](README.md) | Prev: [pn8](pn8.md) | Next: [pn10](pn10.md)
 
 > **Critical measured visual finding:** In `turnip-voot2`
 > (`20261231-154005-2711755-turnip-voot2`), both screenshots of `pn9`
@@ -13,7 +13,8 @@
 > reproduced the streaks with default settings (`ab_on1` corrupted, `ab_on2`
 > clean) and cleared them in both `FD_DEV_FEATURES=merge_small_workgroups=0`
 > runs (`ab_off1`, `ab_off2` clean), linking the regression to
-> `30-perf-cpu-mem/0025-merge-small-workgroups.patch` (root cause open).
+> `30-perf-cpu-mem/0025-merge-small-workgroups.patch`. **Fixed in
+> [pn10](pn10.md)** (`cs_merge_shift` dropped on shader-cache deserialize).
 
 ## What Is New
 
@@ -117,8 +118,9 @@ None recorded for `pn9`.
   screenshots (`r2_v9_50s.png`, `r2_v9_85s.png`). Clean in `turnip-voot1`.
   Confirmed intermittent in `30-perf-cpu-mem/0025-merge-small-workgroups.patch`
   via ABBA on `pn9` (`turnip-v9-streak-ab`: `ab_on1` corrupted, `ab_on2` clean,
-  `ab_off1`/`ab_off2` clean with `FD_DEV_FEATURES=merge_small_workgroups=0`);
-  root cause open.
+  `ab_off1`/`ab_off2` clean with `FD_DEV_FEATURES=merge_small_workgroups=0`).
+  **Fixed in [pn10](pn10.md)** (`cs_merge_shift` dropped on shader-cache
+  deserialize, shrinking shared memory to 2 KB on warm cache hits).
 - **Measured conformance failure (needs repeat run):** `regv9` failed
   `mem.leak_10k` (`placed_delta=65536 B`). Because `mem.leak_10k` flakes ~1/8
   of the time and `regs9` passed 18/18 with 0 B, this should be re-run on

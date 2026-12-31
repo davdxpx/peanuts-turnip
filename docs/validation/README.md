@@ -19,8 +19,11 @@ and separate tester logs.
 > with small-workgroup merging enabled were corrupted (`r2_v8`, `r2_v9`,
 > `ab_on1`) versus 0 of 2 with it disabled on `pn9` (and 0 of 7 runs, 14
 > screenshots, on `pn1`-`pn7` in `turnip-voot2`). This confirms an intermittent visual regression in
-> `30-perf-cpu-mem/0025-merge-small-workgroups.patch`; root cause is under
-> investigation.
+> `30-perf-cpu-mem/0025-merge-small-workgroups.patch`. **Fixed in
+> [pn10](pn10.md):** `v->shader_options.cs_merge_shift` was not restored from
+> the shader disk cache, causing `SP_CS_CNTL_1.SHARED_SIZE` to underflow to
+> 2 KB on every warm cache hit. Both cold and warm cache runs on `pn10` are
+> clean.
 
 ## Test Methodology and Controlled Setup
 
@@ -77,6 +80,7 @@ those two rows separate rather than pooling them.
 | [pn7](pn7.md) | `27.0.0-pn7-test1` | `ae0b2c6` | 84 | GPL-3.0-only | `armv8-a` | 10,354,865 B | UBWC until foreign view (127 ok, 0 BAD); CTS `image` pass |
 | [pn8](pn8.md) | `27.0.0-pn8-test1` | `1b35bb0` | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | Subgroup scan 81/81; merged workgroups; **white streaks in `voot2`** |
 | [pn9](pn9.md) | `27.0.0-pn9-test1` | `ca7babc` | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | 2D x/y pairing; `regv9` `mem.leak_10k` FAIL; **white streaks in `voot2`** |
+| [pn10](pn10.md) | `27.0.0-pn10` | fix commit | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | Fixes `pn8`/`pn9` cache deserialization bug; cold+warm OoT clean; 18/18 conf |
 
 ## Cross-Version Lab Benchmarks (`turnip-vlab`)
 
@@ -227,8 +231,9 @@ other Turnip builds (`Turnip_A8xx_P1-Fix`, `Turnip_A6xx_A7xx_P1-Fix`).
   `20261231-174321-2785906-turnip-v9-streak-ab`): `ab_on1` corrupted (50s and
   85s), `ab_on2` clean, while both `FD_DEV_FEATURES=merge_small_workgroups=0`
   runs (`ab_off1`, `ab_off2`) were clean. This links the intermittent
-  regression to `30-perf-cpu-mem/0025-merge-small-workgroups.patch` (root cause
-  under investigation).
+  regression to `30-perf-cpu-mem/0025-merge-small-workgroups.patch`. **Fixed in
+  [pn10](pn10.md)** (`cs_merge_shift` was dropped on shader-cache deserialize,
+  shrinking shared memory to 2 KB on warm cache hits).
 - **`pn1` -> `pn2` CPU recording jump (+18.9% / +818 KB `.text`, unproven):**
   `record_bench` went from 2838.8 us (16.547 M insns) on `pn1` to 3376.1 us
   (18.000 M insns) on `pn2`, while `.text` grew +817,620 B (+16.0%). Both used
