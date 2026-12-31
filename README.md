@@ -16,7 +16,7 @@ Peanuts Native.
 
 ## State
 
-27.0.0-pn7, 84 patches, checked on an AYN Thor (Adreno 740, system driver
+27.0.0-pn8, 86 patches, checked on an AYN Thor (Adreno 740, system driver
 V@0676, kernel 5.15). No release yet.
 
 Ocarina of Time on the Thor at 680 MHz, the same scene with about 2150 draws,
@@ -56,6 +56,38 @@ have. `verify/gpu/loader.c` shows how to run them.
 
 The table is the best case. Peanuts Native asks for no compression on such images, so
 its games run as fast as with pn6.
+
+pn8 is pn7 with two new patches:
+
+- On Adreno 740 a workgroup of a compute shader takes as long with 16 threads as
+  with 128, because each one gets a pair of waves of its own. The usual 8x8 used
+  half of the GPU, and the 32 of many console games a quarter. Now several small
+  workgroups run as one. `verify/gpu/occupancy.comp` measures this.
+- When a scan over a subgroup (`subgroupExclusiveAdd` and the like) was the last
+  thing in a branch, some threads never ran again. Mesa has this error too, as of
+  2026-12-29. `verify/gpu/subgroup.comp` has the case.
+
+Compute shaders in Ocarina of Time on the Thor, GPU time per frame in the same
+scene, 2026-12-31, one run each. The shaders that stay as they were show how much
+two runs differ:
+
+| Compute shaders | 27.0.0-pn7 | 27.0.0-pn8 |
+| --- | --- | --- |
+| All | 14.2 ms | 12.9 ms |
+| Those that run several workgroups as one | 9.6 ms | 8.6 ms |
+| Those that stay as they were | 4.1 ms | 4.0 ms |
+| The longest one, 32 threads | 2.58 ms | 2.18 ms |
+| A tile pass, 32 threads | 0.75 ms | 0.49 ms |
+| A full screen pass, 8x8 | 0.32 ms | 0.18 ms |
+
+Not every shader gains. The main shader of the frame generation in Peanuts Native
+takes 1.49 instead of 1.45 ms, and I don't know why yet. Super Mario Odyssey,
+Mario Kart 8 Deluxe and the menu of Legends Z-A hardly use compute shaders and
+run as fast as with pn7.
+
+Khronos tests with pn8: 5250 for subgroups in graphics shaders and 3450 for
+dispatches pass, no failures, the same as with pn7. Of 8298 for compute shaders,
+21 fail, all because they ask for an extension the driver does not have.
 
 Against Qualcomm's driver on the Thor (V@0676), 2026-12-30, two runs each, every
 start at a GPU temperature of 50 to 56 degrees, pictures compared:

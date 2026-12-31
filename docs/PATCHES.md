@@ -5,7 +5,7 @@ What `peanuts-turnip` changes on top of the pinned Mesa commit
 is the one in `patches/series/*.series`; `patches/registry.json` has the
 machine-readable list. Each patch file names its author and source.
 
-## Active in `pn7`
+## Active in `pn8`
 
 ### `00-android-kgsl/`
 
@@ -76,6 +76,7 @@ machine-readable list. Each patch file names its author and source.
 | `0022-equal-no-depth-write` | A depth test with `EQUAL` writes nothing new, so early Z and LRZ writes stay on |
 | `0023-lrz-side-effects` | A draw with side effects and no depth write turns LRZ off for itself only |
 | `0024-ubwc-until-foreign-view` | Adreno 740: images that formats of any kind may view stay compressed until such a view is used |
+| `0025-merge-small-workgroups` | Adreno 740: compute shaders with small workgroups run several of them as one (`FD_DEV_FEATURES=merge_small_workgroups=0` turns it off) |
 
 ### `40-ir3-compiler/`
 
@@ -162,5 +163,8 @@ them and drop a patch from here once Mesa has it.
 - **No varyings in depth only passes:** 1000 draws in
   `verify/gpu/draw_bench.c` take 0.73 instead of 1.36 ms on an Adreno 740. No
   difference in Ocarina of Time, so it stays out until a game gains from it.
+- **`0025-merge-small-workgroups` on other Adreno 7xx:** `=1` turns it on. It
+  needs a run of `verify/gpu/occupancy.comp` and `verify/gpu/groups_check.c` on
+  such a phone first.
 - **`!45973` (2-bit alpha on Adreno 8xx):** 500 lines that Mesa enables for DXVK
   only.

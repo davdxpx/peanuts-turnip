@@ -1,0 +1,1132 @@
+Subject: tu: run several small compute workgroups as one
+SPDX-License-Identifier: GPL-3.0-only
+
+On Adreno 740 every compute workgroup gets a pair of waves of its own, which has
+room for 128 invocations and takes as long for 16 of them as for 128. So the
+usual 8x8 uses half of the ALUs, and the 32 of many console games a quarter.
+
+Compile such a shader with a workgroup two to eight times as wide, and work out
+the IDs of the workgroups inside. The hardware takes a smaller last workgroup, so
+any number of them works. A shift in the driver params tells the shader how many
+the dispatch merges. That way small dispatches, which are faster when the
+workgroups spread over the GPU, run the same shader without merging. For
+indirect dispatches the CP decides.
+
+Most shaders can be merged that do not use shared memory, barriers or subgroup
+operations. With a workgroup of 32 in one dimension they may use them, because it
+is one subgroup: it stays a run of 32 invocations inside a wave.
+
+A shader is left alone if the choice of a descriptor could differ between
+workgroups, or if a loop could wait for another workgroup.
+
+Only on Adreno 740, where I measured it. FD_DEV_FEATURES=merge_small_workgroups=0
+turns it off, and =1 turns it on for other a7xx.
+
+---
+diff --git a/src/compiler/nir/nir_divergence_analysis.c b/src/compiler/nir/nir_divergence_analysis.c
+index 64f0969..d5a00aa 100644
+--- a/src/compiler/nir/nir_divergence_analysis.c
++++ b/src/compiler/nir/nir_divergence_analysis.c
+@@ -254,6 +254,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
+    case nir_intrinsic_load_ray_launch_size:
+    case nir_intrinsic_load_subgroup_size:
+    case nir_intrinsic_load_subgroup_id_shift_ir3:
++   case nir_intrinsic_load_workgroup_merge_shift_ir3:
+    case nir_intrinsic_load_base_instance:
+    case nir_intrinsic_load_base_vertex:
+    case nir_intrinsic_load_raw_vertex_offset:
+diff --git a/src/compiler/nir/nir_intrinsics.py b/src/compiler/nir/nir_intrinsics.py
+index ebdadd1..a864b54 100644
+--- a/src/compiler/nir/nir_intrinsics.py
++++ b/src/compiler/nir/nir_intrinsics.py
+@@ -1748,6 +1748,9 @@ barrier("preamble_end_ir3")
+ # as elect, except that it doesn't require helper invocations. Used by preambles.
+ intrinsic("elect_any_ir3", dest_comp=1, flags=[CAN_ELIMINATE])
+ 
++# log2 of how many API workgroups run as one in this dispatch.
++system_value("workgroup_merge_shift_ir3", 1)
++
+ # IR3-specific intrinsic for stc. Should be used in the shader preamble.
+ store("const_ir3", [], indices=[BASE])
+ 
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index 2a86a0e..8e5f4b4 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -489,6 +489,12 @@ struct fd_dev_info {
+        */
+       bool ubwc_demotable;
+ 
++      /* A workgroup of up to 128 invocations takes a pair of waves of its own,
++       * so small ones are faster several at a time.
++       * See tu_nir_merge_workgroups().
++       */
++      bool merge_small_workgroups;
++
+       bool has_compliant_dp4acc;
+ 
+       /* Whether the 16-bit half-selecting integer ALU ops are supported:
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 601d9da..1e118e7 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1281,7 +1281,9 @@ add_gpus([
+     ], A6xxGPUInfo(
+         CHIP.A7XX,
+         # ubwc_demotable: flag bytes looked at on a740.
+-        [a7xx_base, a7xx_gen2, GPUProps(ubwc_demotable = True)],
++        # merge_small_workgroups: measured on a740.
++        [a7xx_base, a7xx_gen2, GPUProps(ubwc_demotable = True,
++                                        merge_small_workgroups = True)],
+         gmem_size = 3 * 1024 * 1024,
+         num_ccu = 6,
+         tile_align_w = 96,
+diff --git a/src/freedreno/ir3/ir3.c b/src/freedreno/ir3/ir3.c
+index 9f005b5..1d8cf49 100644
+--- a/src/freedreno/ir3/ir3.c
++++ b/src/freedreno/ir3/ir3.c
+@@ -270,7 +270,7 @@ ir3_get_reg_independent_max_waves(struct ir3_shader_variant *v,
+       unsigned waves_per_wg = ir3_get_waves_per_wg(v, double_threadsize);
+ 
+       /* Shared is allocated in chunks of 1k */
+-      unsigned shared_per_wg = ALIGN_POT(v->shared_size, 1024);
++      unsigned shared_per_wg = ALIGN_POT(v->shared_size >> v->shader_options.cs_merge_shift, 1024);
+       if (shared_per_wg > 0 && !v->local_size_variable) {
+          unsigned wgs_per_core = compiler->info->cs_shared_mem_size / shared_per_wg;
+ 
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index 01267d3..16fc903 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -3373,6 +3373,9 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
+    case nir_intrinsic_load_work_dim:
+       dst[0] = create_driver_param(ctx, IR3_DP_CS(work_dim));
+       break;
++   case nir_intrinsic_load_workgroup_merge_shift_ir3:
++      dst[0] = create_driver_param(ctx, IR3_DP_CS(local_group_size_x));
++      break;
+    case nir_intrinsic_load_subgroup_invocation:
+       assert(ctx->compiler->info->props.has_getfiberid);
+       dst[0] = ir3_GETFIBERID(b);
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 22e4e5c..32d00f8 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -1880,6 +1880,9 @@ ir3_get_driver_param_info(const struct ir3_compiler *compiler,
+    case nir_intrinsic_load_work_dim:
+       param_info->offset = IR3_DP_CS(work_dim);
+       break;
++   case nir_intrinsic_load_workgroup_merge_shift_ir3:
++      param_info->offset = IR3_DP_CS(local_group_size_x);
++      break;
+    case nir_intrinsic_load_base_vertex:
+    case nir_intrinsic_load_first_vertex:
+       param_info->offset = IR3_DP_VS(vtxid_base);
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index 63ce859..8dc8841 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -620,6 +620,11 @@ struct ir3_shader_options {
+     * anywhere (e.g., as the target of alias.rt).
+     */
+    bool fragdata_dynamic_remap;
++
++   /* log2 of how many workgroups of the API the workgroup holds. A dispatch may
++    * also use it with only one of them, and with only its shared memory.
++    */
++   uint8_t cs_merge_shift;
+ };
+ 
+ struct ir3_shader_output {
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index f2dc638..063fc4e 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -10701,11 +10701,28 @@ struct tu_dispatch_info
+    VkDeviceAddress indirect;
+ };
+ 
++/* Merging takes a part of the parallel work away, so a dispatch needs some
++ * more workgroups than the GPU runs at once. On Adreno 740 up to about 200 were
++ * slower merged, and from about 500 on they were not.
++ */
++#define TU_MERGE_MIN_GROUPS 384
++/* The same for each dimension of an indirect dispatch with 2D workgroups. */
++#define TU_MERGE_MIN_GROUPS_2D 20
++
++static unsigned
++tu_direct_merge_shift(const struct tu_shader *shader,
++                      const struct tu_dispatch_info *info)
++{
++   const uint64_t groups =
++      (uint64_t) info->blocks[0] * info->blocks[1] * info->blocks[2];
++   return groups >= TU_MERGE_MIN_GROUPS ? shader->wg_merge_shift : 0;
++}
++
+ static inline struct ir3_driver_params_cs
+-build_driver_params_cs(const struct ir3_shader_variant *variant,
++build_driver_params_cs(const struct tu_shader *shader,
+                        const struct tu_dispatch_info *info)
+ {
+-   unsigned subgroup_size = variant->info.subgroup_size;
++   unsigned subgroup_size = shader->variant->info.subgroup_size;
+    unsigned subgroup_shift = util_logbase2(subgroup_size);
+ 
+    return (struct ir3_driver_params_cs) {
+@@ -10717,13 +10734,198 @@ build_driver_params_cs(const struct ir3_shader_variant *variant,
+       .base_group_y = info->offsets[1],
+       .base_group_z = info->offsets[2],
+       .subgroup_size = subgroup_size,
+-      .local_group_size_x = 0,
++      /* load_workgroup_merge_shift_ir3 */
++      .local_group_size_x = tu_direct_merge_shift(shader, info),
+       .local_group_size_y = 0,
+       .local_group_size_z = 0,
+       .subgroup_id_shift = subgroup_shift,
+    };
+ }
+ 
++/* Everything about the size of an indirect dispatch whose workgroups hold
++ * several of the API, see tu_nir_merge_workgroups(). CP_EXEC_CS_INDIRECT would
++ * take the number of workgroups from memory as it is.
++ */
++template <chip CHIP>
++static void
++tu_emit_merged_indirect_size(struct tu_cs *cs, uint64_t iova,
++                             const uint32_t *local_size, unsigned shift)
++{
++   const struct tu_scratch_slot scratch = tu_scratch(tu_dispatch.scratch0);
++   const uint32_t api_size_x = local_size[0] >> shift;
++
++   tu_cs_emit_regs(cs,
++                   SP_CS_NDRANGE_0(CHIP, .kerneldim = 3,
++                                           .localsizex = local_size[0] - 1,
++                                           .localsizey = local_size[1] - 1,
++                                           .localsizez = local_size[2] - 1));
++   tu_cs_emit_regs(cs, SP_CS_NDRANGE_2(CHIP, .globaloff_x = 0));
++   tu_cs_emit_regs(cs, SP_CS_NDRANGE_4(CHIP, .globaloff_y = 0));
++   tu_cs_emit_regs(cs, SP_CS_NDRANGE_6(CHIP, .globaloff_z = 0));
++
++   cs->mem_to_reg(SP_CS_KERNEL_GROUP_X(CHIP), iova);
++   cs->mem_to_reg(SP_CS_KERNEL_GROUP_Y(CHIP), iova + 4);
++   cs->mem_to_reg(SP_CS_KERNEL_GROUP_Z(CHIP), iova + 8);
++   tu_cs_emit_pkt7(cs, CP_WAIT_FOR_ME, 0);
++
++   /* scratch = groups * size, for each dimension */
++   cs->scratch_write(scratch, ~0);
++   cs->rmw(scratch, { .skip_wfm = true, .rotate = util_logbase2(local_size[1]),
++                      .src0 = SP_CS_KERNEL_GROUP_Y(CHIP), .src1 = 0 });
++   cs->scratch_to_reg(SP_CS_NDRANGE_3(CHIP), scratch, 1);
++   cs->scratch_write(scratch, ~0);
++   cs->rmw(scratch, { .skip_wfm = true, .rotate = util_logbase2(local_size[2]),
++                      .src0 = SP_CS_KERNEL_GROUP_Z(CHIP), .src1 = 0 });
++   cs->scratch_to_reg(SP_CS_NDRANGE_5(CHIP), scratch, 1);
++   cs->scratch_write(scratch, ~0);
++   cs->rmw(scratch, { .skip_wfm = true, .rotate = util_logbase2(api_size_x),
++                      .src0 = SP_CS_KERNEL_GROUP_X(CHIP), .src1 = 0 });
++   cs->scratch_to_reg(SP_CS_NDRANGE_1(CHIP), scratch, 1);
++
++   /* The size of the last workgroup, minus one:
++    * ((groups - 1) & (merged - 1)) * api_size_x + api_size_x - 1
++    */
++   cs->scratch_write(scratch, ~0);
++   cs->rmw(scratch, { .skip_wfm = true, .src1_add = true,
++                      .src0 = SP_CS_KERNEL_GROUP_X(CHIP), .src1 = -1 });
++   cs->rmw(scratch, { .skip_wfm = true,
++                      .rotate = util_logbase2(api_size_x) + A7XX_SP_CS_NDRANGE_7_LOCALSIZEX__SHIFT,
++                      .src0 = (1u << shift) - 1,
++                      .src1 = SP_CS_NDRANGE_7(CHIP, .localsizex = api_size_x - 1,
++                                                    .localsizey = local_size[1] - 1,
++                                                    .localsizez = local_size[2] - 1).value });
++   cs->scratch_to_reg(SP_CS_NDRANGE_7(CHIP), scratch, 1);
++
++   /* (groups + merged - 1) >> shift, which keeps 0 */
++   cs->scratch_write(scratch, ~0);
++   cs->rmw(scratch, { .skip_wfm = true, .src1_add = true,
++                      .src0 = SP_CS_KERNEL_GROUP_X(CHIP), .src1 = (1u << shift) - 1 });
++   cs->rmw(scratch, { .skip_wfm = true, .rotate = 32 - shift,
++                      .src0 = ~((1u << shift) - 1), .src1 = 0 });
++   cs->scratch_to_reg(SP_CS_KERNEL_GROUP_X(CHIP), scratch, 1);
++}
++
++/* The CP can only shift, and the driver param has to be in the constants.
++ * CP_RUN_OPENCL is not known to look at the predicate of conditional rendering.
++ */
++static bool
++tu_can_merge_indirect(const struct tu_cmd_buffer *cmd, const struct tu_shader *shader)
++{
++   return shader->wg_merge_shift && !cmd->state.predication_active &&
++          !cmd->device->physical_device->info->props.load_shader_consts_via_preamble &&
++          util_is_power_of_two_nonzero(shader->variant->local_size[1]) &&
++          util_is_power_of_two_nonzero(shader->variant->local_size[2]);
++}
++
++/* Runs the next packets if the dword at flag is not 0 and
++ * ref - *value < 0x80000000. Returns what tu_cond_mem_end() needs. The packets
++ * have to stay in one piece, so the caller reserves the space for all of them.
++ */
++static uint32_t *
++tu_cond_mem_start(struct tu_cs *cs, uint64_t flag, uint64_t value, uint32_t ref)
++{
++   tu_cs_emit_pkt7(cs, CP_COND_EXEC, 6);
++   tu_cs_emit_qw(cs, flag);
++   tu_cs_emit_qw(cs, value);
++   tu_cs_emit(cs, ref);
++   uint32_t *dwords = cs->cur;
++   tu_cs_emit(cs, 0);
++   return dwords;
++}
++
++#define TU_COND_AT_LEAST(x) (0x80000000u + (x) - 1)
++#define TU_COND_LESS_THAN(x) ((x) - 1u)
++
++static void
++tu_cond_mem_end(struct tu_cs *cs, uint32_t *dwords)
++{
++   *dwords = cs->cur - dwords - 1;
++}
++
++/* An indirect dispatch that merges workgroups if there are enough of them. The
++ * state from before is the one for not merging them. api_size is the workgroup
++ * of the API.
++ */
++template <chip CHIP>
++static void
++tu_emit_merged_indirect(struct tu_cs *cs, const struct tu_shader *shader,
++                        uint64_t iova, const uint32_t *api_size)
++{
++   const struct ir3_shader_variant *variant = shader->variant;
++   const struct ir3_const_state *const_state = variant->const_state;
++   const unsigned shift = shader->wg_merge_shift;
++   const uint32_t merged_size[3] = { api_size[0] << shift, api_size[1], api_size[2] };
++   const uint32_t indirect_3 =
++      A5XX_CP_EXEC_CS_INDIRECT_3_LOCALSIZEX(api_size[0] - 1) |
++      A5XX_CP_EXEC_CS_INDIRECT_3_LOCALSIZEY(api_size[1] - 1) |
++      A5XX_CP_EXEC_CS_INDIRECT_3_LOCALSIZEZ(api_size[2] - 1);
++   const bool is_1d = api_size[1] == 1 && api_size[2] == 1;
++   const uint32_t min_x = is_1d ? TU_MERGE_MIN_GROUPS : TU_MERGE_MIN_GROUPS_2D;
++   const uint32_t min_y = is_1d ? 1 : TU_MERGE_MIN_GROUPS_2D;
++   const uint64_t x = iova, y = iova + 4, z = iova + 8;
++   const unsigned max_dwords = 256;
++
++   tu_cs_reserve(cs, max_dwords);
++   ASSERTED const uint32_t *start = cs->cur;
++
++   /* CP_EXEC_CS_INDIRECT waits for the writes of a barrier by itself. */
++   tu_cs_emit_pkt7(cs, CP_WAIT_FOR_ME, 0);
++
++   /* Not enough in one dimension. The packet does nothing for 0 workgroups. */
++   uint32_t *few = tu_cond_mem_start(cs, x, x, TU_COND_LESS_THAN(min_x));
++   tu_cs_emit_pkt7(cs, CP_EXEC_CS_INDIRECT, 4);
++   tu_cs_emit(cs, 0x00000000);
++   tu_cs_emit_qw(cs, iova);
++   tu_cs_emit(cs, indirect_3);
++   tu_cond_mem_end(cs, few);
++
++   if (min_y > 1) {
++      few = tu_cond_mem_start(cs, x, x, TU_COND_AT_LEAST(min_x));
++      uint32_t *few_y = tu_cond_mem_start(cs, y, y, TU_COND_LESS_THAN(min_y));
++      tu_cs_emit_pkt7(cs, CP_EXEC_CS_INDIRECT, 4);
++      tu_cs_emit(cs, 0x00000000);
++      tu_cs_emit_qw(cs, iova);
++      tu_cs_emit(cs, indirect_3);
++      tu_cond_mem_end(cs, few_y);
++      tu_cond_mem_end(cs, few);
++   }
++
++   /* Enough. CP_RUN_OPENCL would take 0 workgroups for many. */
++   uint32_t *many = tu_cond_mem_start(cs, z, x, TU_COND_AT_LEAST(min_x));
++   uint32_t *many_y = tu_cond_mem_start(cs, y, y, TU_COND_AT_LEAST(min_y));
++
++   if (variant->shared_size) {
++      tu_cs_emit_regs(cs, A6XX_SP_CS_CNTL_1(.dword = tu_cs_cntl_1(variant, shift)));
++   }
++
++   const uint32_t param = IR3_DP_CS(local_group_size_x);
++   const uint32_t offset =
++      const_state->allocs.consts[IR3_CONST_ALLOC_DRIVER_PARAMS].offset_vec4 + param / 4;
++   if (ir3_const_can_upload(&const_state->allocs, IR3_CONST_ALLOC_DRIVER_PARAMS,
++                            variant->constlen) &&
++       const_state->num_driver_params > param && variant->constlen > offset) {
++      tu_cs_emit_pkt7(cs, tu6_stage2opcode(MESA_SHADER_COMPUTE), 3 + 4);
++      tu_cs_emit(cs, CP_LOAD_STATE6_0_DST_OFF(offset) |
++                     CP_LOAD_STATE6_0_STATE_TYPE(ST6_CONSTANTS) |
++                     CP_LOAD_STATE6_0_STATE_SRC(SS6_DIRECT) |
++                     CP_LOAD_STATE6_0_STATE_BLOCK(tu6_stage2shadersb(MESA_SHADER_COMPUTE)) |
++                     CP_LOAD_STATE6_0_NUM_UNIT(1));
++      tu_cs_emit_qw(cs, 0);
++      tu_cs_emit(cs, shift);
++      tu_cs_emit(cs, 0);
++      tu_cs_emit(cs, 0);
++      tu_cs_emit(cs, util_logbase2(variant->info.subgroup_size));
++   }
++
++   tu_emit_merged_indirect_size<CHIP>(cs, iova, merged_size, shift);
++   tu_cs_emit_pkt7(cs, CP_RUN_OPENCL, 1);
++   tu_cs_emit(cs, 0x00000000);
++
++   tu_cond_mem_end(cs, many_y);
++   tu_cond_mem_end(cs, many);
++   assert(cs->cur - start <= max_dwords);
++}
++
+ template <chip CHIP>
+ static void
+ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+@@ -10750,7 +10952,7 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+ 
+       if (!info->indirect) {
+          struct ir3_driver_params_cs driver_params =
+-            build_driver_params_cs(variant, info);
++            build_driver_params_cs(shader, info);
+ 
+          assert(num_consts <= dword_sizeof(driver_params));
+ 
+@@ -10831,7 +11033,7 @@ tu_emit_compute_driver_params(struct tu_cmd_buffer *cmd,
+ 
+       if (!info->indirect) {
+          struct ir3_driver_params_cs driver_params =
+-            build_driver_params_cs(variant, info);
++            build_driver_params_cs(shader, info);
+ 
+          assert(num_consts <= dword_sizeof(driver_params));
+ 
+@@ -10934,6 +11136,7 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+ 
+    struct tu_cs *cs = &cmd->cs;
+    struct tu_shader *shader = cmd->state.shaders[MESA_SHADER_COMPUTE];
++   assert(!info->unaligned || !shader->wg_merge_shift);
+ 
+    bool emit_instrlen_workaround =
+       shader->variant->instrlen >
+@@ -10995,8 +11198,24 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+ 
+    tu_set_render_mode<CHIP>(cs, {RM6_COMPUTE});
+ 
+-   const uint16_t *local_size = shader->variant->local_size;
+-   const uint32_t *num_groups = info->blocks;
++   /* See tu_nir_merge_workgroups(). The last workgroup may be smaller. */
++   const unsigned merge_shift =
++      info->indirect ? 0 : tu_direct_merge_shift(shader, info);
++   const uint32_t local_size[3] = {
++      (uint32_t) shader->variant->local_size[0] >> (shader->wg_merge_shift - merge_shift),
++      shader->variant->local_size[1],
++      shader->variant->local_size[2],
++   };
++   const uint32_t num_groups[3] = {
++      DIV_ROUND_UP(info->blocks[0], 1u << merge_shift),
++      info->blocks[1],
++      info->blocks[2],
++   };
++
++   if (shader->wg_merge_shift && shader->variant->shared_size) {
++      tu_cs_emit_regs(cs, A6XX_SP_CS_CNTL_1(
++         .dword = tu_cs_cntl_1(shader->variant, merge_shift)));
++   }
+ 
+    if (CHIP >= A7XX) {
+       bool num_groups_known = !info->indirect && !info->unaligned;
+@@ -11121,20 +11340,22 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+                                                       .localsizez = last_local_size[2] - 1));
+       }
+    } else {
++      const uint32_t global_size_x = info->blocks[0] * (local_size[0] >> merge_shift);
+       tu_cs_emit_regs(cs,
+                       SP_CS_NDRANGE_0(CHIP, .kerneldim = 3,
+                                               .localsizex = local_size[0] - 1,
+                                               .localsizey = local_size[1] - 1,
+                                               .localsizez = local_size[2] - 1),
+-                      SP_CS_NDRANGE_1(CHIP, .globalsize_x = local_size[0] * num_groups[0]),
++                      SP_CS_NDRANGE_1(CHIP, .globalsize_x = global_size_x),
+                       SP_CS_NDRANGE_2(CHIP, .globaloff_x = 0),
+                       SP_CS_NDRANGE_3(CHIP, .globalsize_y = local_size[1] * num_groups[1]),
+                       SP_CS_NDRANGE_4(CHIP, .globaloff_y = 0),
+                       SP_CS_NDRANGE_5(CHIP, .globalsize_z = local_size[2] * num_groups[2]),
+                       SP_CS_NDRANGE_6(CHIP, .globaloff_z = 0));
+       if (CHIP >= A7XX) {
++         const uint32_t rest = global_size_x % local_size[0];
+          tu_cs_emit_regs(cs,
+-                         SP_CS_NDRANGE_7(CHIP, .localsizex = local_size[0] - 1,
++                         SP_CS_NDRANGE_7(CHIP, .localsizex = (rest ? rest : local_size[0]) - 1,
+                                                       .localsizey = local_size[1] - 1,
+                                                       .localsizez = local_size[2] - 1));
+       }
+@@ -11149,7 +11370,9 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+       trace_start_compute_indirect(&cmd->trace, cs, cmd, info->unaligned,
+                                    const_cast<char *>(shader->variant->blake3_str));
+ 
+-      if (info->unaligned) {
++      if (tu_can_merge_indirect(cmd, shader)) {
++         tu_emit_merged_indirect<CHIP>(cs, shader, info->indirect, local_size);
++      } else if (info->unaligned) {
+          tu_cs_emit_pkt7(cs, CP_RUN_OPENCL, 1);
+          tu_cs_emit(cs, 0x00000000);
+       } else {
+@@ -11186,9 +11409,9 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+       } else {
+          tu_cs_emit_pkt7(cs, CP_EXEC_CS, 4);
+          tu_cs_emit(cs, 0x00000000);
+-         tu_cs_emit(cs, CP_EXEC_CS_1_NGROUPS_X(info->blocks[0]));
+-         tu_cs_emit(cs, CP_EXEC_CS_2_NGROUPS_Y(info->blocks[1]));
+-         tu_cs_emit(cs, CP_EXEC_CS_3_NGROUPS_Z(info->blocks[2]));
++         tu_cs_emit(cs, CP_EXEC_CS_1_NGROUPS_X(num_groups[0]));
++         tu_cs_emit(cs, CP_EXEC_CS_2_NGROUPS_Y(num_groups[1]));
++         tu_cs_emit(cs, CP_EXEC_CS_3_NGROUPS_Z(num_groups[2]));
+       }
+ 
+       trace_end_compute(&cmd->trace, cs);
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index d481738..f9e6a45 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -2433,6 +2433,23 @@ tu6_emit_xs_constants(
+    }
+ }
+ 
++/* The value of SP_CS_CNTL_1 for a dispatch that merges 1 << merge_shift
++ * workgroups.
++ */
++uint32_t
++tu_cs_cntl_1(const struct ir3_shader_variant *v, unsigned merge_shift)
++{
++   const unsigned size =
++      v->shared_size >> (v->shader_options.cs_merge_shift - merge_shift);
++   const enum a6xx_const_ram_mode mode =
++      v->constlen > 256 ? CONSTLEN_512 :
++      (v->constlen > 192 ? CONSTLEN_256 :
++      (v->constlen > 128 ? CONSTLEN_192 : CONSTLEN_128));
++   return A6XX_SP_CS_CNTL_1(
++             .shared_size = MAX2((static_cast<int>(size) - 1) / 1024, 1),
++             .constantrammode = mode).value;
++}
++
+ template <chip CHIP>
+ static void
+ tu6_emit_cs_config(struct tu_cs *cs,
+@@ -2456,18 +2473,12 @@ tu6_emit_cs_config(struct tu_cs *cs,
+ 
+    tu_crb crb = cs->crb(0);
+ 
+-   uint32_t shared_size = MAX2((static_cast<int>(v->shared_size) - 1) / 1024, 1);
+-   enum a6xx_const_ram_mode mode =
+-      v->constlen > 256 ? CONSTLEN_512 :
+-      (v->constlen > 192 ? CONSTLEN_256 :
+-      (v->constlen > 128 ? CONSTLEN_192 : CONSTLEN_128));
+-   crb.add(
+-      A6XX_SP_CS_CNTL_1(.shared_size = shared_size, .constantrammode = mode));
++   const struct fd_reg_pair cntl_1 =
++      A6XX_SP_CS_CNTL_1(.dword = tu_cs_cntl_1(v, v->shader_options.cs_merge_shift));
++   crb.add(cntl_1);
+ 
+-   if (CHIP == A6XX && cs->device->physical_device->info->props.has_lpac) {
+-      crb.add(HLSQ_CS_CTRL_REG1(CHIP, .shared_size = shared_size,
+-                                .constantrammode = mode));
+-   }
++   if (CHIP == A6XX && cs->device->physical_device->info->props.has_lpac)
++      crb.add(HLSQ_CS_CTRL_REG1(CHIP, .dword = (uint32_t) cntl_1.value));
+ 
+    uint32_t local_invocation_id =
+       ir3_find_sysval_regid(v, SYSTEM_VALUE_LOCAL_INVOCATION_ID);
+@@ -3434,6 +3445,7 @@ tu_shader_cache_process_blob(IO &io, struct tu_shader *shader)
+    io.bytes(&shader->const_state, sizeof(shader->const_state));
+    io.bytes(shader->dynamic_descriptor_sizes, sizeof(shader->dynamic_descriptor_sizes));
+    io.u32(shader->view_mask);
++   io.u8(shader->wg_merge_shift);
+    io.u8(shader->active_desc_sets);
+    io.boolean(shader->per_layer_viewport);
+ 
+@@ -3495,6 +3507,538 @@ tu_shader_deserialize(struct vk_pipeline_cache *cache,
+    return &shader->base;
+ }
+ 
++/* What tu_nir_merge_workgroups() works with. */
++struct tu_merge_workgroups {
++   /* The workgroup of the API. */
++   uint16_t size[3];
++   uint32_t shared_size;
++   /* The workgroup is one subgroup and a run of TU_MERGE_SUBGROUP invocations
++    * in the order of the hardware, so that it can use shared memory, barriers
++    * and subgroup operations.
++    */
++   bool subgroup;
++};
++
++#define TU_MERGE_SUBGROUP 32
++
++/* Whether a buffer is the same one in the whole dispatch. The API wants an
++ * index or a pointer marked as non-uniform only if it differs inside a
++ * workgroup.
++ */
++static bool
++tu_is_fixed_buffer(nir_src index)
++{
++   nir_scalar desc = nir_scalar_resolved(index.ssa, 0);
++   if (!nir_scalar_is_intrinsic(desc) ||
++       nir_scalar_intrinsic_op(desc) != nir_intrinsic_load_vulkan_descriptor)
++      return false;
++
++   nir_scalar res =
++      nir_scalar_resolved(nir_def_as_intrinsic(desc.def)->src[0].ssa, 0);
++   return nir_scalar_is_intrinsic(res) &&
++          nir_scalar_intrinsic_op(res) == nir_intrinsic_vulkan_resource_index &&
++          nir_src_is_const(nir_def_as_intrinsic(res.def)->src[0]);
++}
++
++/* Whether several workgroups of a compute shader can run as one. */
++static bool
++tu_can_merge_workgroups(nir_shader *nir, const struct tu_merge_workgroups *merge)
++{
++   if (nir->info.internal || nir->info.workgroup_size_variable ||
++       (nir->info.shared_size > 0 && !merge->subgroup) ||
++       nir->info.occupancy_bounded_workgroup_fairness ||
++       nir->info.derivative_group != DERIVATIVE_GROUP_NONE)
++      return false;
++
++   nir_foreach_function_impl (impl, nir) {
++      nir_foreach_block (block, impl) {
++         bool in_loop = false;
++         for (nir_cf_node *node = block->cf_node.parent; node; node = node->parent)
++            in_loop |= node->type == nir_cf_node_loop;
++
++         nir_foreach_instr (instr, block) {
++            /* A loop may wait for what another workgroup writes. Nothing in
++             * Vulkan promises that this ends, but in a wave of its own the
++             * other workgroup gets on, and in the same wave it never does.
++             */
++            if (in_loop && instr->type == nir_instr_type_intrinsic) {
++               nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
++               if (nir_intrinsic_has_atomic_op(intrin) &&
++                   intrin->intrinsic != nir_intrinsic_shared_atomic &&
++                   intrin->intrinsic != nir_intrinsic_shared_atomic_swap &&
++                   !nir_def_is_unused(&intrin->def))
++                  return false;
++               if (nir_intrinsic_infos[intrin->intrinsic].has_dest &&
++                   nir_intrinsic_has_access(intrin) &&
++                   (nir_intrinsic_access(intrin) & (ACCESS_COHERENT | ACCESS_VOLATILE)))
++                  return false;
++               if (intrin->intrinsic == nir_intrinsic_barrier &&
++                   nir_intrinsic_memory_scope(intrin) > SCOPE_WORKGROUP &&
++                   (nir_intrinsic_memory_semantics(intrin) &
++                    (NIR_MEMORY_ACQUIRE | NIR_MEMORY_MAKE_VISIBLE)))
++                  return false;
++            }
++
++            switch (instr->type) {
++            case nir_instr_type_deref: {
++               /* A descriptor index may differ between workgroups without
++                * being marked as non-uniform.
++                */
++               nir_deref_instr *deref = nir_instr_as_deref(instr);
++               if (deref->deref_type == nir_deref_type_array &&
++                   !nir_deref_mode_is(deref, nir_var_function_temp) &&
++                   !nir_src_is_const(deref->arr.index))
++                  return false;
++               break;
++            }
++            case nir_instr_type_intrinsic: {
++               nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
++               switch (intrin->intrinsic) {
++               case nir_intrinsic_vulkan_resource_index:
++                  break;
++               case nir_intrinsic_barrier:
++                  if (nir_intrinsic_execution_scope(intrin) != SCOPE_NONE &&
++                      !merge->subgroup)
++                     return false;
++                  break;
++               case nir_intrinsic_load_shared:
++               case nir_intrinsic_store_shared:
++               case nir_intrinsic_shared_atomic:
++               case nir_intrinsic_shared_atomic_swap:
++               case nir_intrinsic_ballot:
++               case nir_intrinsic_load_subgroup_invocation:
++               case nir_intrinsic_shuffle:
++               case nir_intrinsic_rotate:
++               case nir_intrinsic_read_invocation:
++               case nir_intrinsic_read_first_invocation:
++               case nir_intrinsic_reduce:
++               case nir_intrinsic_inclusive_scan:
++               case nir_intrinsic_exclusive_scan:
++                  if (!merge->subgroup)
++                     return false;
++                  break;
++               case nir_intrinsic_load_ubo:
++               case nir_intrinsic_load_ssbo:
++               case nir_intrinsic_ssbo_atomic:
++               case nir_intrinsic_ssbo_atomic_swap:
++               case nir_intrinsic_get_ssbo_size:
++                  if (!tu_is_fixed_buffer(intrin->src[0]))
++                     return false;
++                  break;
++               case nir_intrinsic_store_ssbo:
++                  if (!tu_is_fixed_buffer(intrin->src[1]))
++                     return false;
++                  break;
++               case nir_intrinsic_load_vulkan_descriptor:
++               case nir_intrinsic_load_deref:
++               case nir_intrinsic_store_deref:
++               case nir_intrinsic_copy_deref:
++               case nir_intrinsic_load_push_constant:
++               case nir_intrinsic_load_global:
++               case nir_intrinsic_load_global_constant:
++               case nir_intrinsic_load_global_offset:
++               case nir_intrinsic_store_global:
++               case nir_intrinsic_store_global_offset:
++               case nir_intrinsic_global_atomic:
++               case nir_intrinsic_global_atomic_swap:
++               case nir_intrinsic_image_deref_load:
++               case nir_intrinsic_image_deref_sparse_load:
++               case nir_intrinsic_image_deref_store:
++               case nir_intrinsic_image_deref_atomic:
++               case nir_intrinsic_image_deref_atomic_swap:
++               case nir_intrinsic_image_deref_size:
++               case nir_intrinsic_image_deref_samples:
++               case nir_intrinsic_load_workgroup_id:
++               case nir_intrinsic_load_base_workgroup_id:
++               case nir_intrinsic_load_base_global_invocation_id:
++               case nir_intrinsic_load_num_workgroups:
++               case nir_intrinsic_load_workgroup_size:
++               case nir_intrinsic_load_local_invocation_id:
++               case nir_intrinsic_load_local_invocation_index:
++               case nir_intrinsic_load_global_invocation_id:
++                  break;
++               default:
++                  return false;
++               }
++               break;
++            }
++            case nir_instr_type_call:
++               return false;
++            default:
++               break;
++            }
++         }
++      }
++   }
++
++   return true;
++}
++
++static bool
++lower_merged_workgroup_sysval(nir_builder *b, nir_intrinsic_instr *intrin,
++                              void *data)
++{
++   const struct tu_merge_workgroups *merge = (const struct tu_merge_workgroups *) data;
++   const uint16_t *size = merge->size;
++   nir_def *def;
++
++   b->cursor = nir_before_instr(&intrin->instr);
++
++   switch (intrin->intrinsic) {
++   case nir_intrinsic_load_shared:
++   case nir_intrinsic_store_shared:
++   case nir_intrinsic_shared_atomic:
++   case nir_intrinsic_shared_atomic_swap: {
++      nir_src *offset = nir_get_io_offset_src(intrin);
++      nir_def *x = nir_channel(b, nir_load_local_invocation_id(b), 0);
++      nir_def *start = nir_imul_imm(b, nir_ushr_imm(b, x, util_logbase2(size[0])),
++                                    merge->shared_size);
++      nir_src_rewrite(offset, nir_iadd(b, offset->ssa, start));
++      if (nir_intrinsic_has_align_mul(intrin)) {
++         const unsigned mul = MIN2(nir_intrinsic_align_mul(intrin), 16);
++         nir_intrinsic_set_align(intrin, mul, nir_intrinsic_align_offset(intrin) % mul);
++      }
++      return true;
++   }
++   case nir_intrinsic_barrier:
++      /* All of a workgroup is in one wave. */
++      if (nir_intrinsic_execution_scope(intrin) == SCOPE_NONE)
++         return false;
++      nir_intrinsic_set_execution_scope(intrin, SCOPE_NONE);
++      return true;
++   case nir_intrinsic_ballot: {
++      nir_def *word = nir_ushr_imm(b, nir_load_subgroup_invocation(b), 5);
++      def = nir_vector_extract(b, nir_ballot(b, 4, 32, intrin->src[0].ssa), word);
++      break;
++   }
++   case nir_intrinsic_load_subgroup_invocation:
++      def = nir_iand_imm(b, nir_channel(b, nir_load_local_invocation_id(b), 0),
++                         TU_MERGE_SUBGROUP - 1);
++      break;
++   case nir_intrinsic_rotate:
++      if (nir_intrinsic_cluster_size(intrin) != 0)
++         return false;
++      nir_intrinsic_set_cluster_size(intrin, TU_MERGE_SUBGROUP);
++      return true;
++   case nir_intrinsic_inclusive_scan:
++   case nir_intrinsic_exclusive_scan: {
++      /* The scan of the whole wave without what the workgroups before have
++       * added. tu_nir_split_waves() reads that from this workgroup only.
++       */
++      const nir_op op = (nir_op) nir_intrinsic_reduction_op(intrin);
++      const nir_op inverse = op == nir_op_iadd ? nir_op_isub : op;
++      nir_def *x = intrin->src[0].ssa;
++      nir_def *scan = nir_exclusive_scan(b, x, .reduction_op = op);
++      def = nir_build_alu2(b, inverse, scan, nir_read_first_invocation(b, scan));
++      if (intrin->intrinsic == nir_intrinsic_inclusive_scan)
++         def = nir_build_alu2(b, op, def, x);
++      break;
++   }
++   case nir_intrinsic_shuffle: {
++      nir_def *first = nir_iand_imm(b, nir_load_subgroup_invocation(b),
++                                    ~(TU_MERGE_SUBGROUP - 1));
++      def = nir_shuffle(b, intrin->src[0].ssa,
++                        nir_iadd(b, first, nir_u2u32(b, intrin->src[1].ssa)));
++      break;
++   }
++   case nir_intrinsic_load_workgroup_size:
++      def = nir_imm_ivec3(b, size[0], size[1], size[2]);
++      break;
++   case nir_intrinsic_load_local_invocation_id:
++   case nir_intrinsic_load_local_invocation_index: {
++      nir_def *id = nir_load_local_invocation_id(b);
++      nir_def *x = nir_iand_imm(b, nir_channel(b, id, 0), size[0] - 1);
++      def = nir_vec3(b, x, nir_channel(b, id, 1), nir_channel(b, id, 2));
++      if (intrin->intrinsic == nir_intrinsic_load_local_invocation_index) {
++         nir_def *yz = nir_iadd(b, nir_channel(b, def, 1),
++                                nir_imul_imm(b, nir_channel(b, def, 2), size[1]));
++         def = nir_iadd(b, x, nir_imul_imm(b, yz, size[0]));
++      }
++      break;
++   }
++   case nir_intrinsic_load_workgroup_id:
++   case nir_intrinsic_load_global_invocation_id: {
++      nir_def *id = nir_load_local_invocation_id(b);
++      nir_def *wg = nir_load_workgroup_id(b);
++      nir_def *shift = nir_load_workgroup_merge_shift_ir3(b);
++      wg = nir_vector_insert_imm(
++         b, wg, nir_ishl(b, nir_channel(b, wg, 0), shift), 0);
++      if (intrin->intrinsic == nir_intrinsic_load_global_invocation_id) {
++         wg = nir_iadd(b, wg, nir_load_base_workgroup_id(b, 32));
++         def = nir_iadd(b, nir_imul(b, wg, nir_imm_ivec3(b, size[0], size[1], size[2])), id);
++      } else {
++         nir_def *x = nir_ushr_imm(b, nir_channel(b, id, 0), util_logbase2(size[0]));
++         def = nir_vector_insert_imm(b, wg, nir_iadd(b, nir_channel(b, wg, 0), x), 0);
++      }
++      break;
++   }
++   default:
++      return false;
++   }
++
++   nir_def_replace(&intrin->def, nir_u2uN(b, def, intrin->def.bit_size));
++   return true;
++}
++
++/* Whether the hardware does the operation for a whole wave, but it is meant for
++ * one workgroup.
++ */
++static bool
++tu_needs_own_wave(nir_intrinsic_instr *intrin)
++{
++   switch (intrin->intrinsic) {
++   case nir_intrinsic_reduce:
++      return nir_intrinsic_cluster_size(intrin) == 0 ||
++             nir_intrinsic_cluster_size(intrin) >= TU_MERGE_SUBGROUP;
++   case nir_intrinsic_read_invocation:
++   case nir_intrinsic_read_first_invocation:
++      return true;
++   default:
++      return false;
++   }
++}
++
++/* Runs such an operation for one workgroup after the other, with only its
++ * invocations active:
++ *
++ * for (end = 32; ; end += 32) {
++ *    if (gl_SubgroupInvocationID < end) {
++ *       result = operation;
++ *       break;
++ *    }
++ * }
++ */
++static void
++tu_split_wave(nir_builder *b, nir_intrinsic_instr *intrin)
++{
++   b->cursor = nir_before_instr(&intrin->instr);
++
++   nir_def *id = nir_load_subgroup_invocation(b);
++   nir_variable *end =
++      nir_local_variable_create(b->impl, glsl_uint_type(), "end");
++   const struct glsl_type *type =
++      intrin->def.bit_size == 1 ? glsl_bool_type()
++                                : glsl_uintN_t_type(intrin->def.bit_size);
++   nir_variable *result = nir_local_variable_create(
++      b->impl, glsl_vector_type(glsl_get_base_type(type), intrin->def.num_components),
++      "result");
++   nir_store_var(b, end, nir_imm_int(b, TU_MERGE_SUBGROUP), 1);
++
++   nir_loop *loop = nir_push_loop(b);
++   {
++      nir_def *cur_end = nir_load_var(b, end);
++      nir_if *nif = nir_push_if(b, nir_ult(b, id, cur_end));
++      {
++         nir_def *first = nir_iadd_imm(b, cur_end, -TU_MERGE_SUBGROUP);
++         nir_intrinsic_instr *op = nir_instr_as_intrinsic(
++            nir_instr_clone(b->shader, &intrin->instr));
++         if (op->intrinsic == nir_intrinsic_reduce)
++            nir_intrinsic_set_cluster_size(op, 0);
++         if (op->intrinsic == nir_intrinsic_read_invocation) {
++            op->src[1] = nir_src_for_ssa(
++               nir_iadd(b, first, nir_u2u32(b, intrin->src[1].ssa)));
++         }
++         nir_builder_instr_insert(b, &op->instr);
++         nir_store_var(b, result, &op->def, nir_component_mask(op->def.num_components));
++         nir_jump(b, nir_jump_break);
++      }
++      nir_pop_if(b, nif);
++      nir_store_var(b, end, nir_iadd_imm(b, cur_end, TU_MERGE_SUBGROUP), 1);
++   }
++   nir_pop_loop(b, loop);
++
++   nir_def_replace(&intrin->def, nir_load_var(b, result));
++}
++
++static bool
++tu_nir_split_waves(nir_shader *nir)
++{
++   bool progress = false;
++
++   nir_foreach_function_impl (impl, nir) {
++      struct util_dynarray ops;
++      util_dynarray_init(&ops, NULL);
++
++      nir_foreach_block (block, impl) {
++         nir_foreach_instr (instr, block) {
++            if (instr->type == nir_instr_type_intrinsic &&
++                tu_needs_own_wave(nir_instr_as_intrinsic(instr)))
++               util_dynarray_append(&ops, nir_instr_as_intrinsic(instr));
++         }
++      }
++
++      nir_builder b = nir_builder_create(impl);
++      util_dynarray_foreach (&ops, nir_intrinsic_instr *, op)
++         tu_split_wave(&b, *op);
++
++      const bool impl_progress = util_dynarray_num_elements(&ops, nir_intrinsic_instr *) > 0;
++      progress |= nir_progress(impl_progress, impl, nir_metadata_none);
++      util_dynarray_fini(&ops);
++   }
++
++   return progress;
++}
++
++/* A workgroup that is one subgroup. The API still sees the size of a wave. */
++static bool
++lower_one_subgroup_sysval(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
++{
++   b->cursor = nir_before_instr(&intrin->instr);
++
++   switch (intrin->intrinsic) {
++   case nir_intrinsic_load_subgroup_size:
++      nir_def_replace(&intrin->def, nir_imm_int(b, (uintptr_t) data));
++      return true;
++   case nir_intrinsic_load_subgroup_id:
++      nir_def_replace(&intrin->def, nir_imm_int(b, 0));
++      return true;
++   case nir_intrinsic_load_num_subgroups:
++      nir_def_replace(&intrin->def, nir_imm_int(b, 1));
++      return true;
++   default:
++      return false;
++   }
++}
++
++/* Everything that looks at the bits of a ballot. */
++static bool
++tu_is_ballot_consumer(const nir_intrinsic_instr *intrin, const void *data)
++{
++   switch (intrin->intrinsic) {
++   case nir_intrinsic_load_subgroup_eq_mask:
++   case nir_intrinsic_load_subgroup_ge_mask:
++   case nir_intrinsic_load_subgroup_gt_mask:
++   case nir_intrinsic_load_subgroup_le_mask:
++   case nir_intrinsic_load_subgroup_lt_mask:
++   case nir_intrinsic_ballot_bitfield_extract:
++   case nir_intrinsic_ballot_bit_count_reduce:
++   case nir_intrinsic_ballot_bit_count_inclusive:
++   case nir_intrinsic_ballot_bit_count_exclusive:
++   case nir_intrinsic_ballot_find_lsb:
++   case nir_intrinsic_ballot_find_msb:
++      return true;
++   default:
++      return false;
++   }
++}
++
++/* The operations that lower_merged_workgroup_sysval() and tu_nir_split_waves()
++ * can hand to the hardware stay. Of the scans only a sum can be taken apart
++ * again.
++ */
++static bool
++tu_lower_one_subgroup_filter(const nir_intrinsic_instr *intrin, const void *data)
++{
++   switch (intrin->intrinsic) {
++   case nir_intrinsic_reduce:
++      return intrin->num_components > 1;
++   case nir_intrinsic_inclusive_scan:
++   case nir_intrinsic_exclusive_scan:
++      return intrin->num_components > 1 ||
++             (nir_intrinsic_reduction_op(intrin) != nir_op_iadd &&
++              nir_intrinsic_reduction_op(intrin) != nir_op_ixor);
++   default:
++      return true;
++   }
++}
++
++/* Leaves only operations on 32 invocations, whatever the size of the wave. */
++static void
++tu_nir_lower_one_subgroup(nir_shader *nir, unsigned api_subgroup_size)
++{
++   /* A ballot of the API has room for all of its subgroup. */
++   const nir_lower_subgroups_options ballot_options = {
++      .filter = tu_is_ballot_consumer,
++      .subgroup_size = (uint8_t) api_subgroup_size,
++      .ballot_bit_size = 32,
++      .ballot_components = 4,
++      .lower_subgroup_masks = true,
++   };
++   const nir_lower_subgroups_options options = {
++      .filter = tu_lower_one_subgroup_filter,
++      .subgroup_size = TU_MERGE_SUBGROUP,
++      .ballot_bit_size = 32,
++      .ballot_components = 1,
++      .lower_to_scalar = true,
++      .lower_vote = true,
++      .lower_vote_feq = true,
++      .lower_vote_ieq = true,
++      .lower_vote_bool_eq = true,
++      .lower_first_invocation_to_ballot = true,
++      .lower_subgroup_masks = true,
++      .lower_relative_shuffle = true,
++      .lower_quad = true,
++      .lower_quad_vote = true,
++      .lower_elect = true,
++      .lower_inverse_ballot = true,
++      .lower_reduce = true,
++   };
++   NIR_PASS(_, nir, nir_lower_subgroups, &ballot_options);
++   NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_one_subgroup_sysval,
++            nir_metadata_control_flow, (void *) (uintptr_t) api_subgroup_size);
++   NIR_PASS(_, nir, nir_lower_subgroups, &options);
++}
++
++/* The hardware gives every workgroup at least one pair of waves of its own,
++ * room for 128 invocations, and a pair takes as long with a few invocations as
++ * with all of them. The common 8x8 therefore leaves half of the GPU unused.
++ * Fill the pair with neighbouring workgroups where the shader cannot tell.
++ *
++ * Code from other GPUs often has workgroups of 32 that are one subgroup. They
++ * can stay subgroups inside a wave, see lower_merged_workgroup_sysval().
++ */
++static unsigned
++tu_nir_merge_workgroups(struct tu_device *dev, nir_shader *nir,
++                        const struct tu_shader_key *key)
++{
++   struct tu_merge_workgroups merge = {};
++   memcpy(merge.size, nir->info.workgroup_size, sizeof(merge.size));
++   const unsigned total = merge.size[0] * merge.size[1] * merge.size[2];
++
++   /* A6xx has no register for a smaller last workgroup. */
++   if (!dev->physical_device->info->props.merge_small_workgroups ||
++       dev->physical_device->info->chip < 7 ||
++       total == 0 || total > 64 || !util_is_power_of_two_nonzero(merge.size[0]))
++      return 0;
++
++   unsigned shift = util_logbase2(128 / total);
++
++   if (merge.size[0] == TU_MERGE_SUBGROUP && total == TU_MERGE_SUBGROUP) {
++      merge.subgroup = true;
++      merge.shared_size = align(nir->info.shared_size, 16);
++
++      const unsigned max_shared = dev->physical_device->info->cs_shared_mem_size;
++      while (shift && (merge.shared_size << shift) > max_shared)
++         shift--;
++      if (!shift)
++         return 0;
++
++      /* Without merging the shader is better off as it is. */
++      nir_shader *lowered = nir_shader_clone(ralloc_parent(nir), nir);
++      tu_nir_lower_one_subgroup(lowered,
++                                key->api_wavesize == IR3_DOUBLE_ONLY ? 128 : 64);
++      if (!tu_can_merge_workgroups(lowered, &merge)) {
++         ralloc_free(lowered);
++         return 0;
++      }
++      nir_shader_replace(nir, lowered);
++   } else if (!tu_can_merge_workgroups(nir, &merge)) {
++      return 0;
++   }
++
++   nir->info.workgroup_size[0] <<= shift;
++   nir->info.shared_size = merge.shared_size << shift;
++   NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_merged_workgroup_sysval,
++            nir_metadata_control_flow, &merge);
++   if (merge.subgroup) {
++      bool split = false;
++      NIR_PASS(split, nir, tu_nir_split_waves);
++      if (split)
++         NIR_PASS(_, nir, nir_lower_vars_to_ssa);
++   }
++   return shift;
++}
++
+ void
+ tu_lower_nir(struct tu_device *dev,
+              nir_shader *nir,
+@@ -3636,6 +4180,8 @@ tu_lower_nir(struct tu_device *dev,
+                   chunk_size);
+       }
+ 
++      info->wg_merge_shift = tu_nir_merge_workgroups(dev, nir, key);
++
+       const struct nir_lower_compute_system_values_options compute_sysval_options = {
+          .has_base_workgroup_id = true,
+       };
+@@ -3694,6 +4240,7 @@ tu_shader_create(struct tu_device *dev,
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+    shader->per_layer_viewport = info->per_layer_viewport;
++   shader->wg_merge_shift = info->wg_merge_shift;
+ 
+    if (nir->info.stage == MESA_SHADER_FRAGMENT &&
+        key->fdm_per_layer) {
+@@ -3754,6 +4301,7 @@ tu_shader_create(struct tu_device *dev,
+       .push_consts_dwords = shader->const_state.push_consts.dwords,
+       .const_allocs = const_allocs,
+       .nir_options = nir_options,
++      .cs_merge_shift = info->wg_merge_shift,
+    };
+ 
+    struct ir3_shader *ir3_shader =
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index 168dba6..af536b2 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -79,6 +79,11 @@ struct tu_shader
+    uint32_t view_mask;
+    uint8_t active_desc_sets;
+ 
++   /* log2 of how many API workgroups the workgroups of this shader hold,
++    * see tu_nir_merge_workgroups().
++    */
++   uint8_t wg_merge_shift;
++
+    /* The dynamic buffer descriptor size for descriptor sets that we know
+     * about. This is used when linking to piece together the sizes and from
+     * there calculate the offsets. It's -1 if we don't know because the
+@@ -155,10 +160,14 @@ struct tu_shader_key {
+  */
+ struct tu_shader_info {
+    bool per_layer_viewport;
++   uint8_t wg_merge_shift;
+ };
+ 
+ extern const struct vk_pipeline_cache_object_ops tu_shader_ops;
+ 
++uint32_t
++tu_cs_cntl_1(const struct ir3_shader_variant *v, unsigned merge_shift);
++
+ void
+ tu_destroy_softfloat(struct tu_device *device);
+ 

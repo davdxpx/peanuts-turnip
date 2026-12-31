@@ -81,3 +81,4 @@
 00-android-kgsl/0013-ubwc-7.patch
 30-perf-cpu-mem/0024-ubwc-until-foreign-view.patch
 20-nvn-correctness/0006-scan-loop-exit.patch
+30-perf-cpu-mem/0025-merge-small-workgroups.patch

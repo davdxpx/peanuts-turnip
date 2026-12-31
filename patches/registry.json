@@ -1446,6 +1446,23 @@
       "summary": "Threads that leave the loop of a subgroup scan at the end of a branch run on."
     },
     {
+      "id": "merge-small-workgroups",
+      "path": "30-perf-cpu-mem/0025-merge-small-workgroups.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "FD_DEV_FEATURES",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "high",
+      "summary": "Adreno 740: compute shaders with small workgroups run several of them as one."
+    },
+    {
       "id": "mesa-mr-43714-sysmem-resolve-skip",
       "path": null,
       "category": "30-perf-cpu-mem",
