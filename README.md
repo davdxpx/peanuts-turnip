@@ -121,6 +121,9 @@ What the driver costs the CPU, measured without a game by
   0.9% more CPU time in the driver. If in doubt, use `universal`.
 - **Adreno 845:** Breath of the Wild ran for 11 minutes on a tester's phone with a
   pn4 test build, without a GPU error. Still experimental.
+- **Adreno 840:** Xenoblade Chronicles: Definitive Edition ran for 14 minutes on a
+  tester's phone with pn7, without a GPU error and as fast as with Turnip Gen8
+  V41 (9.2 and 9.3 ms of GPU time per frame). Still experimental.
 - **Adreno 830:** only `verify/host_ptr_test.c` has run, no game.
 - **Adreno 6xx and the other 8xx:** only checked on simulated GPUs. If you have
   such a phone, I am looking for testers.
