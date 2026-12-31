@@ -1,0 +1,52 @@
+Subject: ir3: keep the end of a scan loop as a reconvergence point
+SPDX-License-Identifier: GPL-3.0-only
+
+The loop of a scan ends in a backwards getone. The threads that leave the loop
+wait at the instruction behind it until a (jp) wakes them. When the scan was the
+last thing in a branch, the block behind the loop was only a jump, and opt_jump()
+removed it together with its (jp). Those threads never ran again, and later
+subgroup operations and barriers went on without them.
+
+Leave the jump out of such a loop alone. verify/gpu/subgroup.comp has the case.
+
+---
+diff --git a/src/freedreno/ir3/ir3_legalize.c b/src/freedreno/ir3/ir3_legalize.c
+index e0667a1..b66959d 100644
+--- a/src/freedreno/ir3/ir3_legalize.c
++++ b/src/freedreno/ir3/ir3_legalize.c
+@@ -1141,6 +1141,26 @@ is_invertible_branch(struct ir3_instruction *instr)
+    }
+ }
+ 
++/* Whether a jump comes behind a getone or getlast that goes backwards, as in the
++ * loop of a scan. The threads that leave the loop wait at the jump, and only a
++ * (jp) wakes them again. That sits at the start of a block, so the jump may only
++ * go to the next block, where it is removed, and never past it.
++ */
++static bool
++is_jump_out_of_loop(struct ir3_instruction *instr)
++{
++   struct ir3_block *block = instr->block;
++
++   if (instr->opc != OPC_JUMP || instr->node.prev == &block->instr_list)
++      return false;
++
++   struct ir3_instruction *prev =
++      list_entry(instr->node.prev, struct ir3_instruction, node);
++   return is_terminator(prev) && prev->cat0.target &&
++          !is_invertible_branch(prev) &&
++          prev->cat0.target->index <= block->index;
++}
++
+ static bool
+ opt_jump(struct ir3 *ir)
+ {
+@@ -1158,7 +1178,7 @@ opt_jump(struct ir3 *ir)
+       block->physical_predecessors_count = 0;
+ 
+       foreach_instr (instr, &block->instr_list) {
+-         if (!is_flow(instr) || !instr->cat0.target)
++         if (!is_flow(instr) || !instr->cat0.target || is_jump_out_of_loop(instr))
+             continue;
+ 
+          struct ir3_block *tblock = resolve_dest_block(instr->cat0.target);

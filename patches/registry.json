@@ -1429,6 +1429,23 @@
       "summary": "Adreno 740: images with incompatible view formats stay compressed until such a view is used."
     },
     {
+      "id": "scan-loop-exit",
+      "path": "20-nvn-correctness/0006-scan-loop-exit.patch",
+      "category": "20-nvn-correctness",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Threads that leave the loop of a subgroup scan at the end of a branch run on."
+    },
+    {
       "id": "mesa-mr-43714-sysmem-resolve-skip",
       "path": null,
       "category": "30-perf-cpu-mem",

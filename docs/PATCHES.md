@@ -47,6 +47,7 @@ machine-readable list. Each patch file names its author and source.
 | `0003-feedback-loop-every-pass` | A persistent feedback loop mask keeps later passes out of tile memory too |
 | `0004-helper-lanes-shuffle` | Shuffles and dynamic lane reads in fragment shaders keep the lanes they read |
 | `0005-a740-spill-wait` | Adreno 740: a wait between draws whose vertex shader spills registers and draws whose does not, which could hang the GPU |
+| `0006-scan-loop-exit` | A subgroup scan as the last thing in a branch no longer leaves threads behind |
 
 ### `30-perf-cpu-mem/`
 
