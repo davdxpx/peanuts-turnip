@@ -36,7 +36,7 @@ index 64f0969..d5a00aa 100644
     case nir_intrinsic_load_base_vertex:
     case nir_intrinsic_load_raw_vertex_offset:
 diff --git a/src/compiler/nir/nir_intrinsics.py b/src/compiler/nir/nir_intrinsics.py
-index ebdadd1..a864b54 100644
+index ebdadd1..561b459 100644
 --- a/src/compiler/nir/nir_intrinsics.py
 +++ b/src/compiler/nir/nir_intrinsics.py
 @@ -1748,6 +1748,9 @@ barrier("preamble_end_ir3")
@@ -44,7 +44,7 @@ index ebdadd1..a864b54 100644
  intrinsic("elect_any_ir3", dest_comp=1, flags=[CAN_ELIMINATE])
  
 +# log2 of how many API workgroups run as one in this dispatch.
-+system_value("workgroup_merge_shift_ir3", 1)
++system_value("workgroup_merge_shift_ir3", 3)
 +
  # IR3-specific intrinsic for stc. Should be used in the shader preamble.
  store("const_ir3", [], indices=[BASE])
@@ -95,15 +95,17 @@ index 9f005b5..1d8cf49 100644
           unsigned wgs_per_core = compiler->info->cs_shared_mem_size / shared_per_wg;
  
 diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
-index 01267d3..16fc903 100644
+index 01267d3..fb293e6 100644
 --- a/src/freedreno/ir3/ir3_compiler_nir.c
 +++ b/src/freedreno/ir3/ir3_compiler_nir.c
-@@ -3373,6 +3373,9 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
+@@ -3373,6 +3373,11 @@ emit_intrinsic(struct ir3_context *ctx, nir_intrinsic_instr *intr)
     case nir_intrinsic_load_work_dim:
        dst[0] = create_driver_param(ctx, IR3_DP_CS(work_dim));
        break;
 +   case nir_intrinsic_load_workgroup_merge_shift_ir3:
-+      dst[0] = create_driver_param(ctx, IR3_DP_CS(local_group_size_x));
++      for (int i = 0; i < dest_components; i++)
++         dst[i] = create_driver_param(ctx, IR3_DP_CS(local_group_size_x) + i);
++      create_rpt = true;
 +      break;
     case nir_intrinsic_load_subgroup_invocation:
        assert(ctx->compiler->info->props.has_getfiberid);
@@ -139,7 +141,7 @@ index 63ce859..8dc8841 100644
  
  struct ir3_shader_output {
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index f2dc638..063fc4e 100644
+index f2dc638..704db3f 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -10701,11 +10701,28 @@ struct tu_dispatch_info
@@ -178,7 +180,7 @@ index f2dc638..063fc4e 100644
        .base_group_z = info->offsets[2],
        .subgroup_size = subgroup_size,
 -      .local_group_size_x = 0,
-+      /* load_workgroup_merge_shift_ir3 */
++      /* load_workgroup_merge_shift_ir3, a vector whose y and z stay 0 */
 +      .local_group_size_x = tu_direct_merge_shift(shader, info),
        .local_group_size_y = 0,
        .local_group_size_z = 0,
@@ -476,7 +478,7 @@ index f2dc638..063fc4e 100644
  
        trace_end_compute(&cmd->trace, cs);
 diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
-index d481738..f9e6a45 100644
+index d481738..5ab548b 100644
 --- a/src/freedreno/vulkan/tu_shader.cc
 +++ b/src/freedreno/vulkan/tu_shader.cc
 @@ -2433,6 +2433,23 @@ tu6_emit_xs_constants(
@@ -535,7 +537,7 @@ index d481738..f9e6a45 100644
     io.u8(shader->active_desc_sets);
     io.boolean(shader->per_layer_viewport);
  
-@@ -3495,6 +3507,538 @@ tu_shader_deserialize(struct vk_pipeline_cache *cache,
+@@ -3495,6 +3507,539 @@ tu_shader_deserialize(struct vk_pipeline_cache *cache,
     return &shader->base;
  }
  
@@ -791,10 +793,11 @@ index d481738..f9e6a45 100644
 +   case nir_intrinsic_load_workgroup_id:
 +   case nir_intrinsic_load_global_invocation_id: {
 +      nir_def *id = nir_load_local_invocation_id(b);
-+      nir_def *wg = nir_load_workgroup_id(b);
-+      nir_def *shift = nir_load_workgroup_merge_shift_ir3(b);
-+      wg = nir_vector_insert_imm(
-+         b, wg, nir_ishl(b, nir_channel(b, wg, 0), shift), 0);
++      /* Only x is shifted, but with a vector the compiler sees that x and y
++       * go through the same steps, and pairs them here and in what follows.
++       */
++      nir_def *wg = nir_ishl(b, nir_load_workgroup_id(b),
++                             nir_load_workgroup_merge_shift_ir3(b));
 +      if (intrin->intrinsic == nir_intrinsic_load_global_invocation_id) {
 +         wg = nir_iadd(b, wg, nir_load_base_workgroup_id(b, 32));
 +         def = nir_iadd(b, nir_imul(b, wg, nir_imm_ivec3(b, size[0], size[1], size[2])), id);
@@ -1074,7 +1077,7 @@ index d481738..f9e6a45 100644
  void
  tu_lower_nir(struct tu_device *dev,
               nir_shader *nir,
-@@ -3636,6 +4180,8 @@ tu_lower_nir(struct tu_device *dev,
+@@ -3636,6 +4181,8 @@ tu_lower_nir(struct tu_device *dev,
                    chunk_size);
        }
  
@@ -1083,7 +1086,7 @@ index d481738..f9e6a45 100644
        const struct nir_lower_compute_system_values_options compute_sysval_options = {
           .has_base_workgroup_id = true,
        };
-@@ -3694,6 +4240,7 @@ tu_shader_create(struct tu_device *dev,
+@@ -3694,6 +4241,7 @@ tu_shader_create(struct tu_device *dev,
        return VK_ERROR_OUT_OF_HOST_MEMORY;
  
     shader->per_layer_viewport = info->per_layer_viewport;
@@ -1091,7 +1094,7 @@ index d481738..f9e6a45 100644
  
     if (nir->info.stage == MESA_SHADER_FRAGMENT &&
         key->fdm_per_layer) {
-@@ -3754,6 +4301,7 @@ tu_shader_create(struct tu_device *dev,
+@@ -3754,6 +4302,7 @@ tu_shader_create(struct tu_device *dev,
        .push_consts_dwords = shader->const_state.push_consts.dwords,
        .const_allocs = const_allocs,
        .nir_options = nir_options,

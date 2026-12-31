@@ -30,7 +30,7 @@ AUDIT_SCRIPT = REPO_ROOT / "verify" / "elf_audit.py"
 CHIP_SCRIPT = REPO_ROOT / "verify" / "chip_check.py"
 
 FORBIDDEN_FLAGS = ("-ffast-math", "-msve", "-msve2", "+sve", "+sve2")
-DEFAULT_DRIVER_VERSION = "27.0.0-pn8"
+DEFAULT_DRIVER_VERSION = "27.0.0-pn9"
 DEFAULT_LLVM_PROFILE_FILE = "/sdcard/Android/data/dev.peanuts.android.test/files/pgo/turnip-%p.profraw"
 
 TARGET_ALIASES = {

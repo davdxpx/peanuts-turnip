@@ -16,7 +16,7 @@ Peanuts Native.
 
 ## State
 
-27.0.0-pn8, 86 patches, checked on an AYN Thor (Adreno 740, system driver
+27.0.0-pn9, 86 patches, checked on an AYN Thor (Adreno 740, system driver
 V@0676, kernel 5.15). No release yet.
 
 Ocarina of Time on the Thor at 680 MHz, the same scene with about 2150 draws,
@@ -80,14 +80,18 @@ two runs differ:
 | A tile pass, 32 threads | 0.75 ms | 0.49 ms |
 | A full screen pass, 8x8 | 0.32 ms | 0.18 ms |
 
-Not every shader gains. The main shader of the frame generation in Peanuts Native
-takes 1.49 instead of 1.45 ms, and I don't know why yet. Super Mario Odyssey,
-Mario Kart 8 Deluxe and the menu of Legends Z-A hardly use compute shaders and
-run as fast as with pn7.
+Super Mario Odyssey, Mario Kart 8 Deluxe and the menu of Legends Z-A hardly use
+compute shaders and run as fast as with pn7.
+
+pn9 is pn8 with one change: 2D shaders that run several workgroups as one
+calculate x and y in pairs again. With pn8 the main shader of the frame
+generation in Peanuts Native took 1.49 ms, with pn9 it takes 1.45 ms, as with
+pn7. All compute shaders in Ocarina of Time take 13.1 ms with it, in one run.
 
 Khronos tests with pn8: 5250 for subgroups in graphics shaders and 3450 for
 dispatches pass, no failures, the same as with pn7. Of 8298 for compute shaders,
-21 fail, all because they ask for an extension the driver does not have.
+21 fail, all because they ask for an extension the driver does not have. The tests
+for dispatches and compute shaders give the same with pn9.
 
 Against Qualcomm's driver on the Thor (V@0676), 2026-12-30, two runs each, every
 start at a GPU temperature of 50 to 56 degrees, pictures compared:
