@@ -61,7 +61,9 @@ peanuts-turnip/
     chip_check.py          # Every listed GPU has a Mesa device entry
     elf_audit.py           # Pure-stdlib ELF64 + ZIP + metadata hard gate
     device_smoke.sh        # adb push (exec-in + sha256) + 19.2 MHz timer check
-  docs/                    # Architecture, patches, compat, PGO, troubleshooting
+  docs/                    # Architecture, patches, compat, PGO,
+                           # troubleshooting, validation
+    validation/            # Per-version benchmarks, tester runs, regressions
   .github/workflows/
     build-release.yml      # Matrix build, audit, manifest merge, release upload
     mesa-rebase-check.yml  # Weekly git apply --check against Mesa main

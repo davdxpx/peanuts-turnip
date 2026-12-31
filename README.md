@@ -19,6 +19,13 @@ Peanuts Native.
 27.0.0-pn9, 86 patches, checked on an AYN Thor (Adreno 740, system driver
 V@0676, kernel 5.15). No release yet.
 
+In `turnip-voot2`, both `pn8` and `pn9` showed intermittent bright white
+diagonal streaks and dotted particle/ribbon corruption across Kokiri Forest;
+see [docs/validation/pn9.md](docs/validation/pn9.md). An ABBA check on `pn9`
+(`turnip-v9-streak-ab`) reproduced the streaks with default settings
+(`ab_on1` corrupted, `ab_on2` clean) and cleared them in both runs with
+`FD_DEV_FEATURES=merge_small_workgroups=0` (`ab_off1` and `ab_off2` clean).
+
 Ocarina of Time on the Thor at 680 MHz, the same scene with about 2150 draws,
 two runs each in one session on 2026-12-29:
 
@@ -164,6 +171,7 @@ See [`config/mesa.lock.json`](config/mesa.lock.json):
 - [`docs/PGO.md`](docs/PGO.md) - `a7xx-pgo` trace collection, merging, rebuild, and A/B validation.
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) - Known A6xx/A7xx/A8xx issues, env overrides, and fixes.
 - [`docs/RELEASE.md`](docs/RELEASE.md) - Pre-release gates, manifest layout, and tagging checklist.
+- [docs/validation/README.md](docs/validation/README.md) - Per-version measurements, correctness checks, tester runs, and open regressions from pn1 to pn9.
 
 ## Quick Start
 
