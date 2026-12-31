@@ -114,7 +114,10 @@ and `turnip-reg-u10` passed 18 of 18 conformance tests (`mem.leak_10k`: 0 B).
 Khronos tests with pn8: 5250 for subgroups in graphics shaders and 3450 for
 dispatches pass, no failures, the same as with pn7. Of 8298 for compute shaders,
 21 fail, all because they ask for an extension the driver does not have. The tests
-for dispatches and compute shaders give the same with pn9.
+for dispatches and compute shaders give the same with pn9. With pn10
+(`universal`), all four suites pass with zero crashes and zero GPU faults:
+`image` 10734 pass / 0 fail, `disp` 3450 pass / 0 fail, `sgfx` 5250 pass / 0
+fail, and `compute` 8277 pass / 21 fail (all `VK_ERROR_EXTENSION_NOT_PRESENT`).
 
 Against Qualcomm's driver on the Thor (V@0676), 2026-12-30, two runs each, every
 start at a GPU temperature of 50 to 56 degrees, pictures compared:
