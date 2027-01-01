@@ -5,16 +5,18 @@
 Checks:
   1. Flat ZIP layout (<= 256 entries, no directory prefixes or path traversal).
   2. LICENSE present in ZIP containing GPL-3.0 text.
-  3. meta.json valid UTF-8 JSON, < 8192 bytes, schemaVersion == 1, name <= 64 chars,
+  3. meta.json valid UTF-8 JSON, < 8192 bytes, schemaVersion == 1, name <= 16 chars,
      license == "GPL-3.0-only", supportsQueryWaitSkip == true,
      supportsHostPtrImport == true, libraryName == expected lib name.
-  4. ELF64 little-endian shared object targeting AArch64 (EM_AARCH64 = 183).
-  5. All PT_LOAD segments aligned to >= 0x4000 (16 KB Android page-size ready).
-  6. DT_SONAME equals expected lib name (vulkan.ad0xxx.so).
-  7. DT_NEEDED excludes libc++_shared.so and stays within strict Android system allowlist.
-  8. Exports defined global/weak symbol HMI in .dynsym.
-  9. No blacklisted Mesa commit string (c5ef4bdfab) in meta.json or .rodata/.dynstr.
- 10. No LLVM PGO instrumentation markers (__llvm_profile_*) unless --allow-pgo-gen is set.
+  4. All .so files in ZIP (and standalone --so) are ELF64 little-endian AArch64
+     (EM_AARCH64 = 183) with all PT_LOAD segments aligned to >= 0x4000 (16 KB).
+  5. DT_SONAME matches expected lib name (vulkan.ad0xxx.so on main ICD, or
+     archive filename for companion .so libraries).
+  6. DT_NEEDED excludes libc++_shared.so and stays within strict Android system allowlist.
+  7. Exports defined global/weak symbol HMI in .dynsym on meta["libraryName"]
+     (vulkan.ad0xxx.so), and zsr_wrap_gipa on libturnip_zsr.so.
+  8. No blacklisted Mesa commit string (c5ef4bdfab) in meta.json or .rodata/.dynstr.
+  9. No LLVM PGO instrumentation markers (__llvm_profile_*) unless --allow-pgo-gen is set.
 
 Uses pure Python stdlib so it runs identically on Linux CI and Windows.
 """
@@ -33,7 +35,7 @@ DEFAULT_LIB_NAME = "vulkan.ad0xxx.so"
 EXPECTED_LICENSE = "GPL-3.0-only"
 MAX_ZIP_ENTRIES = 256
 MAX_META_BYTES = 8192
-MAX_NAME_LEN = 64
+MAX_NAME_LEN = 16
 MIN_PT_LOAD_ALIGN = 0x4000
 
 ELF_MAGIC = b"\x7fELF"
@@ -164,26 +166,30 @@ def audit_elf(
     expected_soname: str,
     report: AuditReport,
     allow_pgo_gen: bool = False,
+    require_hmi: bool = True,
+    required_symbols: tuple[str, ...] = (),
+    label: str | None = None,
 ) -> None:
+    prefix = f"[{label}] " if label else ""
     try:
         phdrs, sections, shdrs = parse_elf64_sections(data)
     except ValueError as exc:
-        report.fail(f"ELF header invalid: {exc}")
+        report.fail(f"{prefix}ELF header invalid: {exc}")
         return
-    report.ok("ELF64 little-endian ET_DYN EM_AARCH64 header valid")
+    report.ok(f"{prefix}ELF64 little-endian ET_DYN EM_AARCH64 header valid")
 
     load_segments = [ph for ph in phdrs if ph[0] == PT_LOAD]
     if not load_segments:
-        report.fail("No PT_LOAD segments found in ELF")
+        report.fail(f"{prefix}No PT_LOAD segments found in ELF")
     else:
         bad_align = [hex(ph[7]) for ph in load_segments if ph[7] < MIN_PT_LOAD_ALIGN]
         if bad_align:
             report.fail(
-                f"PT_LOAD alignment below 16 KB (0x{MIN_PT_LOAD_ALIGN:x}): {', '.join(bad_align)}"
+                f"{prefix}PT_LOAD alignment below 16 KB (0x{MIN_PT_LOAD_ALIGN:x}): {', '.join(bad_align)}"
             )
         else:
             report.ok(
-                f"All {len(load_segments)} PT_LOAD segment(s) aligned >= 0x{MIN_PT_LOAD_ALIGN:x} (16 KB)"
+                f"{prefix}All {len(load_segments)} PT_LOAD segment(s) aligned >= 0x{MIN_PT_LOAD_ALIGN:x} (16 KB)"
             )
 
     # Dynamic section checks (DT_SONAME, DT_NEEDED).
@@ -198,7 +204,7 @@ def audit_elf(
     soname: str | None = None
     needed: list[str] = []
     if dynamic is None or not dynstr:
-        report.fail("Missing .dynamic or .dynstr section")
+        report.fail(f"{prefix}Missing .dynamic or .dynstr section")
     else:
         for pos in range(0, len(dynamic) - 15, 16):
             d_tag, d_val = struct.unpack_from("<qQ", dynamic, pos)
@@ -210,19 +216,19 @@ def audit_elf(
                 needed.append(read_cstr(dynstr, d_val))
 
         if soname != expected_soname:
-            report.fail(f"DT_SONAME mismatch: got {soname!r}, expected {expected_soname!r}")
+            report.fail(f"{prefix}DT_SONAME mismatch: got {soname!r}, expected {expected_soname!r}")
         else:
-            report.ok(f"DT_SONAME == {soname}")
+            report.ok(f"{prefix}DT_SONAME == {soname}")
 
         if "libc++_shared.so" in needed:
-            report.fail("Forbidden dependency libc++_shared.so found in DT_NEEDED")
+            report.fail(f"{prefix}Forbidden dependency libc++_shared.so found in DT_NEEDED")
         disallowed = [lib for lib in needed if lib not in ALLOWED_DT_NEEDED]
         if disallowed:
-            report.fail(f"Disallowed DT_NEEDED libraries: {', '.join(disallowed)}")
+            report.fail(f"{prefix}Disallowed DT_NEEDED libraries: {', '.join(disallowed)}")
         else:
-            report.ok(f"DT_NEEDED allowlist OK ({', '.join(needed) or 'none'})")
+            report.ok(f"{prefix}DT_NEEDED allowlist OK ({', '.join(needed) or 'none'})")
 
-    # Exported HMI check from .dynsym.
+    # Exported symbol checks from .dynsym.
     dynsym_bytes = sections.get(".dynsym")
     if dynsym_bytes is None:
         for sh in shdrs:
@@ -230,23 +236,27 @@ def audit_elf(
                 dynsym_bytes = data[sh[4] : sh[4] + sh[5]]
                 break
 
-    found_hmi = False
-    if dynsym_bytes is None or not dynstr:
-        report.fail("Missing .dynsym section; cannot verify exported HMI symbol")
-    else:
-        for pos in range(0, len(dynsym_bytes) - 23, 24):
-            st_name, st_info, _st_other, st_shndx, _st_value, _st_size = struct.unpack_from(
-                "<IBBHQQ", dynsym_bytes, pos
-            )
-            bind = st_info >> 4
-            if st_shndx != SHN_UNDEF and bind in (STB_GLOBAL, STB_WEAK):
-                if read_cstr(dynstr, st_name) == "HMI":
-                    found_hmi = True
-                    break
-        if found_hmi:
-            report.ok("Exports defined HMI symbol")
+    wanted = list(required_symbols)
+    if require_hmi and "HMI" not in wanted:
+        wanted.insert(0, "HMI")
+
+    if wanted:
+        if dynsym_bytes is None or not dynstr:
+            report.fail(f"{prefix}Missing .dynsym section; cannot verify exported symbols ({', '.join(wanted)})")
         else:
-            report.fail("Missing exported HMI symbol in .dynsym")
+            defined_syms: set[str] = set()
+            for pos in range(0, len(dynsym_bytes) - 23, 24):
+                st_name, st_info, _st_other, st_shndx, _st_value, _st_size = struct.unpack_from(
+                    "<IBBHQQ", dynsym_bytes, pos
+                )
+                bind = st_info >> 4
+                if st_shndx != SHN_UNDEF and bind in (STB_GLOBAL, STB_WEAK):
+                    defined_syms.add(read_cstr(dynstr, st_name))
+            for sym in wanted:
+                if sym in defined_syms:
+                    report.ok(f"{prefix}Exports defined {sym} symbol")
+                else:
+                    report.fail(f"{prefix}Missing exported {sym} symbol in .dynsym")
 
     # Blacklisted commit string scan across .rodata and .dynstr.
     blacklisted_hit = False
@@ -256,11 +266,11 @@ def audit_elf(
         for bad in BLACKLISTED_STRINGS:
             if bad in low:
                 report.fail(
-                    f"Blacklisted string '{bad.decode('ascii')}' found in ELF section {sec_name}"
+                    f"{prefix}Blacklisted string '{bad.decode('ascii')}' found in ELF section {sec_name}"
                 )
                 blacklisted_hit = True
     if not blacklisted_hit:
-        report.ok("No blacklisted commit strings found in .rodata or .dynstr")
+        report.ok(f"{prefix}No blacklisted commit strings found in .rodata or .dynstr")
 
     # PGO instrumentation marker check.
     pgo_hits: list[str] = []
@@ -275,14 +285,14 @@ def audit_elf(
     if pgo_hits:
         if allow_pgo_gen:
             report.ok(
-                f"PGO-gen instrumentation detected and allowed ({', '.join(sorted(set(pgo_hits)))})"
+                f"{prefix}PGO-gen instrumentation detected and allowed ({', '.join(sorted(set(pgo_hits)))})"
             )
         else:
             report.fail(
-                f"PGO-gen instrumentation found in release build ({', '.join(sorted(set(pgo_hits)))}); pass --allow-pgo-gen only for training builds"
+                f"{prefix}PGO-gen instrumentation found in release build ({', '.join(sorted(set(pgo_hits)))}); pass --allow-pgo-gen only for training builds"
             )
     else:
-        report.ok("No LLVM PGO-gen instrumentation symbols/sections present")
+        report.ok(f"{prefix}No LLVM PGO-gen instrumentation symbols/sections present")
 
 
 def audit_zip(
@@ -380,7 +390,26 @@ def audit_zip(
             report.fail(f"meta.json libraryName '{lib_name}' not found in ZIP")
         else:
             report.ok(f"meta.json libraryName == {lib_name} (present in ZIP)")
-            audit_elf(zf.read(lib_name), expected_lib, report, allow_pgo_gen=allow_pgo_gen)
+            audit_elf(
+                zf.read(lib_name),
+                expected_lib,
+                report,
+                allow_pgo_gen=allow_pgo_gen,
+                require_hmi=True,
+                label=lib_name,
+            )
+
+        for so_name in sorted(n for n in names if n.endswith(".so") and n != lib_name):
+            req_syms = ("zsr_wrap_gipa",) if so_name == "libturnip_zsr.so" else ()
+            audit_elf(
+                zf.read(so_name),
+                so_name,
+                report,
+                allow_pgo_gen=allow_pgo_gen,
+                require_hmi=False,
+                required_symbols=req_syms,
+                label=so_name,
+            )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -395,8 +424,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--lib-name",
-        default=DEFAULT_LIB_NAME,
-        help=f"Expected library name and SONAME (default: {DEFAULT_LIB_NAME}).",
+        default=None,
+        help=f"Expected library name and SONAME (default: {DEFAULT_LIB_NAME}, or libturnip_zsr.so when auditing libturnip_zsr.so with --so).",
     )
     parser.add_argument(
         "--allow-pgo-gen",
@@ -415,9 +444,25 @@ def main(argv: list[str] | None = None) -> int:
         if not args.path.is_file():
             report.fail(f"ELF file not found: {args.path}")
         else:
-            audit_elf(args.path.read_bytes(), args.lib_name, report, allow_pgo_gen=args.allow_pgo_gen)
+            if args.lib_name is not None:
+                expected_soname = args.lib_name
+            elif args.path.name == "libturnip_zsr.so":
+                expected_soname = "libturnip_zsr.so"
+            else:
+                expected_soname = DEFAULT_LIB_NAME
+            require_hmi = expected_soname == DEFAULT_LIB_NAME
+            req_syms = ("zsr_wrap_gipa",) if expected_soname == "libturnip_zsr.so" else ()
+            audit_elf(
+                args.path.read_bytes(),
+                expected_soname,
+                report,
+                allow_pgo_gen=args.allow_pgo_gen,
+                require_hmi=require_hmi,
+                required_symbols=req_syms,
+                label=args.path.name,
+            )
     else:
-        audit_zip(args.path, args.lib_name, report, allow_pgo_gen=args.allow_pgo_gen)
+        audit_zip(args.path, args.lib_name or DEFAULT_LIB_NAME, report, allow_pgo_gen=args.allow_pgo_gen)
 
     if args.json:
         print(

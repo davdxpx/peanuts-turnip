@@ -4,7 +4,8 @@
 
 ZIP layout (flat, <= 256 entries):
   - vulkan.ad0xxx.so
-  - meta.json (< 4 KB, schemaVersion: 1, name <= 64 chars)
+  - libturnip_zsr.so (optional companion, packaged when present)
+  - meta.json (< 4 KB, schemaVersion: 1, name <= 16 chars)
   - NOTICE
   - LICENSE (or LICENSE-MIT if present)
   - MESA-LICENSE.txt
@@ -29,10 +30,10 @@ CAPABILITIES_FILE = CONFIG_DIR / "capabilities.json"
 PROFILES_DIR = CONFIG_DIR / "profiles"
 
 MAX_META_BYTES = 4096
-MAX_NAME_LEN = 64
+MAX_NAME_LEN = 16
 DETERMINISTIC_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 DEFAULT_LICENSE = "GPL-3.0-only"
-DEFAULT_DRIVER_VERSION = "27.0.0-pn13"
+DEFAULT_DRIVER_VERSION = "27.0.0-pn14"
 
 TARGET_ALIASES = {
     "a6xx-opt": ("a6xx-opt", "standard-a6xx-a7xx"),
@@ -78,7 +79,7 @@ def sha256_file(path: Path) -> str:
 
 
 def build_meta_name(target: dict, version: str, pgo_mode: str, novs: bool) -> str:
-    """Create a DriverZip-safe, HUD-safe meta.json name (<= 18 chars when possible)."""
+    """Create a DriverZip-safe, HUD-safe meta.json name (<= 16 chars)."""
     import re
 
     short_tags = {
@@ -93,6 +94,10 @@ def build_meta_name(target: dict, version: str, pgo_mode: str, novs: bool) -> st
     tid = target["id"]
     if tid == "a7xx-opt" and novs:
         tag = "7nv"
+    elif tid == "a7xx-pgo" and pgo_mode == "gen":
+        tag = "7pgg"
+    elif tid == "a7xx-pgo" and novs:
+        tag = "7pgn"
     elif tid == "a7xx-opt" and pgo_mode == "use":
         tag = "7pgo"
     else:
@@ -322,6 +327,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--pgo-mode", choices=("off", "gen", "use"), default="off")
     parser.add_argument("--novs", action="store_true")
     parser.add_argument("--mesa-src", type=Path, default=None, help="Optional Mesa source path for docs/license.rst.")
+    parser.add_argument(
+        "--zsr-so",
+        type=Path,
+        default=None,
+        help="Optional companion libturnip_zsr.so path (defaults to zsr/out/libturnip_zsr.so if present).",
+    )
+    parser.add_argument(
+        "--no-zsr",
+        action="store_true",
+        help="Do not bundle companion libturnip_zsr.so even if zsr/out/libturnip_zsr.so exists.",
+    )
     parser.add_argument("--zip-name", default=None, help="Optional output ZIP filename override.")
     return parser.parse_args(argv)
 
@@ -338,6 +354,17 @@ def main(argv: list[str] | None = None) -> int:
     if not args.so.is_file():
         print(f"ERROR: Shared library not found: {args.so}", file=sys.stderr)
         return 1
+
+    zsr_so: Path | None = None
+    if args.zsr_so is not None:
+        if not args.zsr_so.is_file():
+            print(f"ERROR: Companion ZSR library not found: {args.zsr_so}", file=sys.stderr)
+            return 1
+        zsr_so = args.zsr_so
+    elif not args.no_zsr:
+        default_zsr = REPO_ROOT / "zsr" / "out" / "libturnip_zsr.so"
+        if default_zsr.is_file():
+            zsr_so = default_zsr
 
     lib_name = lock["libName"]
     mesa_commit = args.mesa_commit or lock["mesa"]["commit"]
@@ -378,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
         (license_file.name, license_bytes),
         ("MESA-LICENSE.txt", mesa_license_bytes),
     ]
+    if zsr_so is not None:
+        entries.append(("libturnip_zsr.so", zsr_so.read_bytes()))
     write_deterministic_zip(zip_path, entries)
 
     manifest_path = args.out / "manifest.json"

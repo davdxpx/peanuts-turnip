@@ -1918,6 +1918,159 @@
       "upstreamRef": "MR !45973",
       "risk": "low",
       "summary": "Rescales 2-bit alpha of A2B10G10R10 on Adreno 8xx KGSL. Upstream only enables it for DXVK."
+    },
+    {
+      "id": "0043-depth-only-binning-vs-empty-fs",
+      "path": "patches/30-perf-cpu-mem/0043-depth-only-binning-vs-empty-fs.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Use the binning vertex shader and an empty fragment shader for depth-only pipelines with no discard, alpha-to-coverage, depth/stencil/sample-mask export, or memory writes."
+    },
+    {
+      "id": "0007-a7xx-fs-wave64-and-defer-alloc",
+      "path": "patches/40-ir3-compiler/0007-a7xx-fs-wave64-and-defer-alloc.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_FS_WAVE64",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Select wave64 for high-input fragment shaders on A7xx by default (opt-in on A8xx via TU_FS_WAVE64=1) with release/acquire atomics and add TU_DEFER_WAVE_ALLOC_DIS toggle."
+    },
+    {
+      "id": "0044-lrz-midpass-rearm-and-rmv-guard",
+      "path": "patches/30-perf-cpu-mem/0044-lrz-midpass-rearm-and-rmv-guard.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Re-arm LRZ on safe full-extent primary non-multiview mid-pass depth clears and guard RMV hooks behind TU_DISABLE_RMV."
+    },
+    {
+      "id": "0045-ubwc-bgra8-2bpp-demotion",
+      "path": "patches/30-perf-cpu-mem/0045-ubwc-bgra8-2bpp-demotion.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Enable UBWC demotion on listed BGRA8 and 2-bpp formats on A740 without MUTABLEEN while keeping r8g8_r16 excluded."
+    },
+    {
+      "id": "0046-autotune-ccu-overdraw-and-replay",
+      "path": "patches/30-perf-cpu-mem/0046-autotune-ccu-overdraw-and-replay.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Account for CCU cache hits during repeated overdraw and keep total_draw_call_bandwidth scoped to the non-area fallback branch."
+    },
+    {
+      "id": "0047-hot-annotations-and-sysmem-rp",
+      "path": "patches/30-perf-cpu-mem/0047-hot-annotations-and-sysmem-rp.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Cache tu_cs cur pointer during emission, reduce sysmem render-pass PM4/CPU overhead, and keep the upper 32 bits of iova in tu7_emit_bindless_base_addresses."
+    },
+    {
+      "id": "0015-kgsl-no-snapshot-context-recovery",
+      "path": "patches/00-android-kgsl/0015-kgsl-no-snapshot-context-recovery.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_CONTEXT_RECOVERY",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "medium",
+      "summary": "Set KGSL_CONTEXT_NO_SNAPSHOT by default, add opt-in TU_CONTEXT_RECOVERY=1 with safe recovery probing before vk_device_set_lost, avoid mutex locking when recovery is disabled, and remove unlocked wait-path state writes."
+    },
+    {
+      "id": "0048-cpu-record-hotpaths-inline-vfd-cs-alloc",
+      "path": "patches/30-perf-cpu-mem/0048-cpu-record-hotpaths-inline-vfd-cs-alloc.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Inline VFD_INDEX_OFFSET/VFD_INSTANCE_START_OFFSET in tu_CmdDrawIndexed when offset is zero, inline tu_cs_alloc fast-path, emit 1-set graphics descriptors directly, cache ubwc_demotable on tu_image_view with a monotonic device flag, remove dead push/VB duplicates, and fix tu_pipeline.cc bandwidth braces."
+    },
+    {
+      "id": "0016-single-gen-chip-pruning-cold-opt-zsr",
+      "path": "patches/00-android-kgsl/0016-single-gen-chip-pruning-cold-opt-zsr.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_ZSR",
+      "affectsCacheUuid": false,
+      "upstreamRef": null,
+      "risk": "low",
+      "summary": "Add freedreno-tu-chips, freedreno-cold-opt, and freedreno-rmv Meson options, split vk_physical_device_features into a cold static library, guard explicit chip templates for all/a6xx/a7xx/a8xx builds, and add a thread-safe opt-in TU_ZSR lazy-loader using the 4-arg zsr_wrap_gipa ABI."
     }
   ]
 }

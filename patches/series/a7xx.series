@@ -108,3 +108,12 @@
 30-perf-cpu-mem/0040-depth-only-varying-strip.patch
 30-perf-cpu-mem/0041-early-z-without-lrz.patch
 30-perf-cpu-mem/0042-mutable-swap-tiling.patch
+30-perf-cpu-mem/0043-depth-only-binning-vs-empty-fs.patch
+40-ir3-compiler/0007-a7xx-fs-wave64-and-defer-alloc.patch
+30-perf-cpu-mem/0044-lrz-midpass-rearm-and-rmv-guard.patch
+30-perf-cpu-mem/0045-ubwc-bgra8-2bpp-demotion.patch
+30-perf-cpu-mem/0046-autotune-ccu-overdraw-and-replay.patch
+30-perf-cpu-mem/0047-hot-annotations-and-sysmem-rp.patch
+00-android-kgsl/0015-kgsl-no-snapshot-context-recovery.patch
+30-perf-cpu-mem/0048-cpu-record-hotpaths-inline-vfd-cs-alloc.patch
+00-android-kgsl/0016-single-gen-chip-pruning-cold-opt-zsr.patch

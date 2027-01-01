@@ -1,0 +1,98 @@
+From: 𝕏0L0™ <217132185+davdxpx@users.noreply.github.com>
+Subject: [PATCH] tu: re-arm LRZ on safe mid-pass depth clears and add TU_DISABLE_RMV guard
+SPDX-License-Identifier: GPL-3.0-only
+
+Re-arm LRZ on safe full-extent primary non-multiview mid-pass depth clears and guard RMV hooks behind TU_DISABLE_RMV.
+
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 0019cbe..0040193 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -57,7 +57,11 @@
+ #include "tu_pass.h"
+ #include "tu_query_pool.h"
+ #include "tu_queue.h"
++#ifndef TU_DISABLE_RMV
+ #include "tu_rmv.h"
++#else
++#define TU_RMV(func, device, ...) do {} while (0)
++#endif
+ #include "tu_tracepoints.h"
+ #include "tu_wsi.h"
+ 
+@@ -3069,11 +3073,13 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    struct vk_device_dispatch_table dispatch_table;
+    bool override_initial_entrypoints = true;
+ 
++#ifndef TU_DISABLE_RMV
+    if (physical_device->instance->vk.trace_mode & VK_TRACE_MODE_RMV) {
+       vk_device_dispatch_table_from_entrypoints(
+          &dispatch_table, &tu_rmv_device_entrypoints, true);
+       override_initial_entrypoints = false;
+    }
++#endif
+ 
+    vk_device_dispatch_table_from_entrypoints(
+       &dispatch_table, &tu_device_entrypoints, override_initial_entrypoints);
+@@ -3194,8 +3200,10 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    if (TU_DEBUG(BOS))
+       device->bo_sizes = _mesa_hash_table_create(NULL, _mesa_hash_string, _mesa_key_string_equal);
+ 
++#ifndef TU_DISABLE_RMV
+    if (physical_device->instance->vk.trace_mode & VK_TRACE_MODE_RMV)
+       tu_memory_trace_init(device);
++#endif
+ 
+    /* kgsl is not a drm device: */
+    if (!is_kgsl(physical_device->instance) && (device->fd >= 0))
+@@ -3592,7 +3600,9 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+    tu_pgo_maybe_flush(true);
+ #endif
+ 
++#ifndef TU_DISABLE_RMV
+    tu_memory_trace_finish(device);
++#endif
+ 
+    if (FD_RD_DUMP(ENABLE))
+       fd_rd_output_fini(&device->rd_output);
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index 5ad70d6..ae509df 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -1125,19 +1125,30 @@ tu_lrz_clear_before_draws(struct tu_cmd_buffer *cmd,
+                           uint32_t rect_count,
+                           const VkClearRect *rects)
+ {
+-   const struct tu_render_pass *pass = cmd->state.pass;
+    const struct tu_image_view *view = cmd->state.lrz.image_view;
+ 
+-   if (!view || cmd->state.rp.drawcall_count || rect_count != 1 ||
++   if (!view || !view->image->lrz_layout.lrz_total_size ||
++       !cmd->device->use_lrz || TU_DEBUG(NOLRZ) ||
++       rect_count != 1 ||
+        cmd->state.rp.lrz_force_disabled ||
+        cmd->vk.level != VK_COMMAND_BUFFER_LEVEL_PRIMARY ||
+        cmd->state.predication_active || cmd->state.fdm_enabled ||
+        cmd->state.suspending || cmd->state.resuming ||
+-       cmd->state.per_layer_render_area || pass->subpass_count != 1)
++       cmd->state.per_layer_render_area)
++      return false;
++
++   /* Re-arming LRZ is only safe before any draw has read or written LRZ.
++    * When !valid_at_start, earlier draws emitted GRAS_LRZ_CNTL = 0, so BV/BR
++    * never touched LRZ and clearing LRZ at pass start stays consistent with
++    * BR. Once LRZ was already valid and draws ran, BV and BR share one LRZ
++    * buffer and clearing mid-draw_cs would corrupt earlier draws in BR.
++    */
++   if (cmd->state.rp.drawcall_count && cmd->state.lrz.valid_at_start)
+       return false;
+ 
+-   const struct tu_subpass *subpass = &pass->subpasses[0];
+-   if (subpass->multiview_mask || subpass->unresolve_count ||
++   const struct tu_subpass *subpass = cmd->state.subpass;
++   if (!subpass || subpass->multiview_mask || subpass->unresolve_count ||
++       subpass->depth_stencil_attachment.attachment == VK_ATTACHMENT_UNUSED ||
+        cmd->state.attachments[subpass->depth_stencil_attachment.attachment] != view)
+       return false;
+ 

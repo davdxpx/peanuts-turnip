@@ -1,0 +1,85 @@
+From: 𝕏0L0™ <217132185+davdxpx@users.noreply.github.com>
+Subject: [PATCH] ir3,tu: add A7xx FS wave64 selector and SP_PS_CNTL_1 toggle
+SPDX-License-Identifier: GPL-3.0-only
+
+Select wave64 for high-input fragment shaders on A7xx by default (opt-in on A8xx via TU_FS_WAVE64=1) with release/acquire atomics and add TU_DEFER_WAVE_ALLOC_DIS toggle.
+
+---
+diff --git a/src/freedreno/ir3/ir3.c b/src/freedreno/ir3/ir3.c
+index 1d8cf49..195bfdd 100644
+--- a/src/freedreno/ir3/ir3.c
++++ b/src/freedreno/ir3/ir3.c
+@@ -15,6 +15,8 @@
+ #include "util/bitscan.h"
+ #include "util/half_float.h"
+ #include "util/ralloc.h"
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
+ #include "util/u_math.h"
+ 
+ #include "instr-a3xx.h"
+@@ -215,9 +217,31 @@ ir3_should_double_threadsize(struct ir3_shader_variant *v, unsigned regs_count)
+    }
+ 
+    switch (v->type) {
+-   case MESA_SHADER_KERNEL:
+-   case MESA_SHADER_COMPUTE:
+    case MESA_SHADER_FRAGMENT: {
++      if (compiler->gen >= 7 && v->ir && !uses_significant_16bit_alu(v)) {
++         static int fs_wave64 = -1;
++         static int fs_wave64_inputs = -1;
++         int mode = __atomic_load_n(&fs_wave64, __ATOMIC_ACQUIRE);
++         if (unlikely(mode < 0)) {
++            int inputs = debug_get_num_option("TU_FS_WAVE64_INPUTS", 16);
++            if (inputs < 0)
++               inputs = 0;
++            __atomic_store_n(&fs_wave64_inputs, inputs, __ATOMIC_RELAXED);
++            /* Default on for A7xx; opt-in on A8xx (dual wave / wave-pair). */
++            mode = debug_get_num_option("TU_FS_WAVE64", compiler->gen == 7 ? 1 : 0);
++            __atomic_store_n(&fs_wave64, mode, __ATOMIC_RELEASE);
++         }
++         if (mode > 0) {
++            unsigned thresh = (unsigned)__atomic_load_n(&fs_wave64_inputs, __ATOMIC_RELAXED);
++            if (v->total_in >= thresh ||
++                (v->varying_in >= thresh && v->total_in >= 12))
++               return false;
++         }
++      }
++      FALLTHROUGH;
++   }
++   case MESA_SHADER_KERNEL:
++   case MESA_SHADER_COMPUTE: {
+       /* One of the limits on maximum waves of the shader running in parallel is
+        * the register count used in the shader compared to the hardware's
+        * register file size.  The absolute limit is if doubling the threadsize
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 6fde12c..691b133 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -12,6 +12,8 @@
+ #include "util/blob.h"
+ #include "util/macros.h"
+ #include "util/mesa-blake3.h"
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
+ #include "vk_nir.h"
+ #include "vk_nir_convert_ycbcr.h"
+ #include "vk_pipeline.h"
+@@ -2704,9 +2706,16 @@ tu6_emit_fs_inputs(struct tu_cs *cs, const struct ir3_shader_variant *fs)
+             sysval_regs += 2;
+       }
+ 
++      static int defer_wave_alloc_dis = -1;
++      int defer_dis = p_atomic_read(&defer_wave_alloc_dis);
++      if (unlikely(defer_dis < 0)) {
++         defer_dis = debug_get_num_option("TU_DEFER_WAVE_ALLOC_DIS", 1);
++         p_atomic_set(&defer_wave_alloc_dis, defer_dis);
++      }
++
+       tu_cs_emit_regs(cs, SP_PS_CNTL_1(CHIP,
+          .sysval_regs_count = sysval_regs,
+-         .defer_wave_alloc_dis = true,
++         .defer_wave_alloc_dis = defer_dis != 0,
+          .evict_buf_mode = 1,
+          .wave_pair_mode = cs->device->physical_device->info->props.has_fs_wave_pair_mode
+                               ? A8XX_WAVE_PAIR_ENABLE

@@ -1,0 +1,34 @@
+#version 450
+// SPDX-FileCopyrightText: 2026 AlexSanz0902
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Piece 7. Only what has changed in the small one since the twin was given back is upscaled; the rest stays as it was, crisp.
+// The result goes to a scratch image and is copied from there to the twin: TurnipZ leaves an image uncompressed for good once a compute shader writes to it.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D small;            // the small one, now
+layout(set = 0, binding = 1) uniform sampler2D receipt;           // the small one, just as it was given back
+layout(set = 0, binding = 2) uniform sampler2D big;           // the twin
+layout(set = 0, binding = 3) uniform writeonly image2D scratch;     // what the twin is going to hold
+layout(constant_id = 0) const bool SOFT = true;                // otherwise pixels are repeated: that way, going back and forth many times blurs nothing
+void main() {
+    ivec2 G = imageSize(scratch), p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, G))) return;
+    vec2 uv = (vec2(p) + .5) / vec2(G), C = vec2(textureSize(small, 0)), t = uv * C;
+    ivec2 my_mutex = ivec2(t), cap = ivec2(C) - 1;
+    vec4 now = texelFetch(small, my_mutex, 0);
+    if (now == texelFetch(receipt, my_mutex, 0)) { imageStore(scratch, p, texelFetch(big, p, 0)); return; }
+    if (!SOFT) { imageStore(scratch, p, now); return; }
+    // It only smooths between pixels that have changed: the old content around them must not stain them.
+    vec2 b = t - .5, f = fract(b);
+    ivec2 o = ivec2(floor(b));
+    vec4 sum = vec4(0);
+    float weight = 0;
+    for (int k = 0; k < 4; k++) {
+        ivec2 d = ivec2(k & 1, k >> 1), q = clamp(o + d, ivec2(0), cap);
+        vec4 c = texelFetch(small, q, 0);
+        if (c == texelFetch(receipt, q, 0)) continue;
+        vec2 w = mix(1 - f, f, vec2(d));
+        sum += c * w.x * w.y;
+        weight += w.x * w.y;
+    }
+    imageStore(scratch, p, sum / weight);
+}

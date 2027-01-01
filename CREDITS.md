@@ -72,6 +72,11 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   spill registers and draws that do not.
 - **`Boboetto/TLOU2-ARM-Launcher` (GPL-2.0-or-later)** - Compute instruction
   size written only when it grows.
+- **AlexSanz0902 (`TurnipZ-0.6.0-ZSR`, GPL-3.0-or-later)** - TurnipZ Super
+  Resolution (ZSR) companion upscaler architecture, twin/mask full-resolution
+  UI/HUD separation, camera motion estimator, and temporal scene reconstruction,
+  adapted as an optional lazy-loaded companion library (`libturnip_zsr.so`) with
+  Vulkan 1.3 dynamic rendering support.
 
 ## Additional Contributors and References
 

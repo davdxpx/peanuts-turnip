@@ -1,0 +1,424 @@
+From: 𝕏0L0™ <217132185+davdxpx@users.noreply.github.com>
+Subject: [PATCH] tu: substitute binning VS and empty FS on depth-only pipelines
+SPDX-License-Identifier: GPL-3.0-only
+
+Use the binning vertex shader and an empty fragment shader for depth-only pipelines with no discard, alpha-to-coverage, depth/stencil/sample-mask export, or memory writes.
+
+---
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 46a07c2..b6b700f 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -358,7 +358,7 @@ sp_xs_config(const struct ir3_shader_variant *v)
+ static bool
+ push_shared_consts(const struct ir3_shader_variant *v)
+ {
+-   return v && v->const_state->push_consts_type == IR3_PUSH_CONSTS_SHARED_PREAMBLE;
++   return v && ir3_const_state(v)->push_consts_type == IR3_PUSH_CONSTS_SHARED_PREAMBLE;
+ }
+ 
+ template <chip CHIP>
+@@ -1545,6 +1545,12 @@ tu_hash_stage(blake3_hasher *ctx,
+    _mesa_blake3_update(ctx, key, sizeof(*key));
+ }
+ 
++void
++tu_compile_set_depth_only_no_color(bool enable);
++
++static bool
++tu_pipeline_static_no_color_output(const struct tu_pipeline_builder *builder);
++
+ static void
+ tu_hash_shaders(unsigned char *hash,
+                 VkPipelineCreateFlags2KHR pipeline_flags,
+@@ -1816,6 +1822,9 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+    const unsigned char *retained_nir_blake3[ARRAY_SIZE(nir)] = { NULL };
+    char *nir_initial_disasm[ARRAY_SIZE(stage_infos)] = { NULL };
+    bool cache_hit = false;
++   bool has_external_shader_stages = false;
++   bool exact_safe_constlen = false;
++   bool depth_only_no_color = false;
+ 
+    struct tu_shader_key keys[ARRAY_SIZE(stage_infos)] = { };
+    for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
+@@ -1992,10 +2001,40 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+          !builder->rasterizer_discard && msaa_info && msaa_info->sampleShadingEnable;
+    }
+ 
++   for (unsigned i = 0; i < builder->num_libraries; i++) {
++      struct tu_graphics_lib_pipeline *library = builder->libraries[i];
++      for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
++           stage < ARRAY_SIZE(library->base.shaders);
++           stage = static_cast<mesa_shader_stage>(stage + 1)) {
++         if (library->base.shaders[stage] && !stage_infos[stage] && !lto_nir[stage]) {
++            has_external_shader_stages = true;
++            break;
++         }
++      }
++      if (has_external_shader_stages)
++         break;
++   }
++
++   exact_safe_constlen =
++      !(builder->create_flags & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) &&
++      !has_external_shader_stages;
++   depth_only_no_color =
++      exact_safe_constlen && !retain_nir &&
++      (stage_infos[MESA_SHADER_FRAGMENT] || lto_nir[MESA_SHADER_FRAGMENT]) &&
++      tu_pipeline_static_no_color_output(builder);
++
+    unsigned char pipeline_blake3[BLAKE3_KEY_LEN];
+    tu_hash_shaders(pipeline_blake3, builder->create_flags, stage_infos,
+                    lto_nir, lto_nir_blake3, &builder->layout, keys,
+                    builder->state);
++   if (depth_only_no_color) {
++      blake3_hasher ctx;
++      const uint8_t tag = 1;
++      _mesa_blake3_init(&ctx);
++      _mesa_blake3_update(&ctx, pipeline_blake3, sizeof(pipeline_blake3));
++      _mesa_blake3_update(&ctx, &tag, sizeof(tag));
++      _mesa_blake3_final(&ctx, pipeline_blake3);
++   }
+ 
+    unsigned char nir_blake3[BLAKE3_KEY_LEN + 1];
+    memcpy(nir_blake3, pipeline_blake3, sizeof(pipeline_blake3));
+@@ -2069,25 +2108,7 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+          }
+       }
+ 
+-      bool has_external_shader_stages = false;
+-      for (unsigned i = 0; i < builder->num_libraries; i++) {
+-         struct tu_graphics_lib_pipeline *library = builder->libraries[i];
+-         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
+-              stage < ARRAY_SIZE(library->base.shaders);
+-              stage = static_cast<mesa_shader_stage>(stage + 1)) {
+-            if (library->base.shaders[stage] && !stage_infos[stage] && !lto_nir[stage]) {
+-               has_external_shader_stages = true;
+-               break;
+-            }
+-         }
+-         if (has_external_shader_stages)
+-            break;
+-      }
+-
+-      bool exact_safe_constlen =
+-         !(builder->create_flags & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) &&
+-         !has_external_shader_stages;
+-
++      tu_compile_set_depth_only_no_color(depth_only_no_color);
+       result = tu_compile_shaders(builder->device,
+                                   builder->create_flags,
+                                   stage_infos,
+@@ -2101,6 +2122,7 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+                                   retain_nir ? post_link_nir : NULL,
+                                   stage_feedbacks,
+                                   exact_safe_constlen);
++      tu_compile_set_depth_only_no_color(false);
+ 
+       if (result != VK_SUCCESS)
+          goto fail;
+@@ -2431,34 +2453,75 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+    struct tu_device *dev = sub_cs->device;
+    struct tu_cs prog_cs;
+ 
++   struct tu_shader *effective_shaders[MESA_SHADER_STAGES];
++   memcpy(effective_shaders, shaders, sizeof(effective_shaders));
++
+    const struct ir3_shader_variant *variants[MESA_SHADER_STAGES];
+-   struct tu_draw_state draw_states[MESA_SHADER_STAGES];
++   struct tu_draw_state draw_states[MESA_SHADER_STAGES] = {};
++   unsigned dynamic_descriptor_sizes[MAX_SETS] = { };
+ 
+    for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
+         stage < ARRAY_SIZE(variants); stage = static_cast<mesa_shader_stage>(stage + 1)) {
+-      variants[stage] = shaders[stage] ? shaders[stage]->variant : NULL;
++      variants[stage] = effective_shaders[stage] ? effective_shaders[stage]->variant : NULL;
++      if (shaders[stage]) {
++         for (unsigned i = 0; i < MAX_SETS; i++) {
++            if (shaders[stage]->dynamic_descriptor_sizes[i] >= 0) {
++               dynamic_descriptor_sizes[i] =
++                  shaders[stage]->dynamic_descriptor_sizes[i];
++            }
++         }
++      }
++   }
++
++   bool use_binning_vs = false;
++   if (fs_never_runs && dev->empty_fs) {
++      effective_shaders[MESA_SHADER_FRAGMENT] = dev->empty_fs;
++      variants[MESA_SHADER_FRAGMENT] = dev->empty_fs->variant;
++
++      use_binning_vs =
++         effective_shaders[MESA_SHADER_VERTEX] &&
++         variants[MESA_SHADER_VERTEX] &&
++         variants[MESA_SHADER_VERTEX]->binning &&
++         effective_shaders[MESA_SHADER_VERTEX]->binning_state.size &&
++         !variants[MESA_SHADER_TESS_CTRL] &&
++         !variants[MESA_SHADER_TESS_EVAL] &&
++         !variants[MESA_SHADER_GEOMETRY] &&
++         !variants[MESA_SHADER_VERTEX]->stream_output.num_outputs;
++
++      if (use_binning_vs)
++         variants[MESA_SHADER_VERTEX] = variants[MESA_SHADER_VERTEX]->binning;
+    }
+ 
+    uint32_t safe_variants =
+       ir3_trim_constlen(variants, dev->compiler);
+ 
+-   unsigned dynamic_descriptor_sizes[MAX_SETS] = { };
+-
+    for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
+         stage < ARRAY_SIZE(variants); stage = static_cast<mesa_shader_stage>(stage + 1)) {
+-      if (shaders[stage]) {
+-         if (safe_variants & (1u << stage)) {
+-            variants[stage] = shaders[stage]->safe_const_variant;
+-            draw_states[stage] = shaders[stage]->safe_const_state;
+-         } else {
+-            draw_states[stage] = shaders[stage]->state;
+-         }
+-
+-         for (unsigned i = 0; i < MAX_SETS; i++) {
+-            if (shaders[stage]->dynamic_descriptor_sizes[i] >= 0) {
+-               dynamic_descriptor_sizes[i] =
+-                  shaders[stage]->dynamic_descriptor_sizes[i];
++      if (effective_shaders[stage]) {
++         if (stage == MESA_SHADER_VERTEX && use_binning_vs) {
++            if (safe_variants & (1u << MESA_SHADER_VERTEX)) {
++               if (effective_shaders[stage]->safe_const_variant &&
++                   effective_shaders[stage]->safe_const_variant->binning &&
++                   effective_shaders[stage]->safe_const_binning_state.size) {
++                  variants[stage] =
++                     effective_shaders[stage]->safe_const_variant->binning;
++                  draw_states[stage] =
++                     effective_shaders[stage]->safe_const_binning_state;
++               } else {
++                  use_binning_vs = false;
++                  variants[stage] =
++                     effective_shaders[stage]->safe_const_variant;
++                  draw_states[stage] =
++                     effective_shaders[stage]->safe_const_state;
++               }
++            } else {
++               draw_states[stage] = effective_shaders[stage]->binning_state;
+             }
++         } else if (safe_variants & (1u << stage)) {
++            variants[stage] = effective_shaders[stage]->safe_const_variant;
++            draw_states[stage] = effective_shaders[stage]->safe_const_state;
++         } else {
++            draw_states[stage] = effective_shaders[stage]->state;
+          }
+       }
+    }
+@@ -2469,14 +2532,14 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+          continue;
+ 
+       tu_pipeline_set_linkage(&prog->link[i],
+-                              &shaders[i]->const_state,
++                              &effective_shaders[i]->const_state,
+                               variants[i]);
+ 
+-      if (shaders[i]->const_state.num_bindless_base_addresses)
++      if (effective_shaders[i]->const_state.num_bindless_base_addresses)
+          prog->uses_bindless_base_addrs = true;
+ 
+       struct tu_push_constant_range *push_consts =
+-         &shaders[i]->const_state.push_consts;
++         &effective_shaders[i]->const_state.push_consts;
+       if (push_consts->type == IR3_PUSH_CONSTS_SHARED ||
+           push_consts->type == IR3_PUSH_CONSTS_SHARED_PREAMBLE) {
+          prog->shared_consts = *push_consts;
+@@ -2495,16 +2558,16 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+    /* Emit HLSQ_xS_CNTL/HLSQ_SP_xS_CONFIG *first*, before emitting anything
+     * else that could depend on that state (like push constants)
+     *
+-    * Note also that this always uses the full VS even in binning pass.  The
+-    * binning pass variant has the same const layout as the full VS, and
+-    * the constlen for the VS will be the same or greater than the constlen
+-    * for the binning pass variant.  It is required that the constlen state
+-    * matches between binning and draw passes, as some parts of the push
+-    * consts are emitted in state groups that are shared between the binning
+-    * and draw passes.
++    * Note also that this always uses the full VS even in binning pass (unless
++    * fs_never_runs substituted the binning variant everywhere). The binning
++    * pass variant has the same const layout as the full VS, and the constlen
++    * for the VS will be the same or greater than the constlen for the binning
++    * pass variant. It is required that the constlen state matches between
++    * binning and draw passes, as some parts of the push consts are emitted in
++    * state groups that are shared between the binning and draw passes.
+     */
+    tu_cs_begin_sub_stream_remaining(sub_cs, &prog_cs);
+-   tu6_emit_program_config<CHIP>(&prog_cs, prog, shaders, variants);
++   tu6_emit_program_config<CHIP>(&prog_cs, prog, effective_shaders, variants);
+    prog->config_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
+ 
+    prog->vs_state = draw_states[MESA_SHADER_VERTEX];
+@@ -2512,13 +2575,13 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+   /* Don't use the binning pass variant when GS is present because we don't
+    * support compiling correct binning pass variants with GS.
+    */
+-   if (variants[MESA_SHADER_GEOMETRY]) {
++   if (variants[MESA_SHADER_GEOMETRY] || use_binning_vs) {
+       prog->vs_binning_state = prog->vs_state;
+    } else {
+       prog->vs_binning_state =
+          (safe_variants & (1u << MESA_SHADER_VERTEX))
+-            ? shaders[MESA_SHADER_VERTEX]->safe_const_binning_state
+-            : shaders[MESA_SHADER_VERTEX]->binning_state;
++            ? effective_shaders[MESA_SHADER_VERTEX]->safe_const_binning_state
++            : effective_shaders[MESA_SHADER_VERTEX]->binning_state;
+    }
+ 
+    prog->hs_state = draw_states[MESA_SHADER_TESS_CTRL];
+@@ -2526,8 +2589,8 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+    prog->gs_state = draw_states[MESA_SHADER_GEOMETRY];
+    prog->gs_binning_state =
+       (safe_variants & (1u << MESA_SHADER_GEOMETRY)) ?
+-      shaders[MESA_SHADER_GEOMETRY]->safe_const_binning_state :
+-      shaders[MESA_SHADER_GEOMETRY]->binning_state;
++      effective_shaders[MESA_SHADER_GEOMETRY]->safe_const_binning_state :
++      effective_shaders[MESA_SHADER_GEOMETRY]->binning_state;
+    prog->fs_state = draw_states[MESA_SHADER_FRAGMENT];
+ 
+    const struct ir3_shader_variant *vs = variants[MESA_SHADER_VERTEX];
+@@ -3401,31 +3464,56 @@ tu_calc_disable_fs(const struct vk_color_blend_state *cb,
+           (!has_enabled_color_attachments && (!has_enabled_ds_attachment || fs->variant->has_no_ds_effects));
+ }
+ 
+-/* Whether the pipeline alone already says that the fragment shader is off. */
+ static bool
+-tu_pipeline_fs_never_runs(struct tu_pipeline_builder *builder,
+-                          struct tu_pipeline *pipeline)
++tu_pipeline_static_no_color_output(const struct tu_pipeline_builder *builder)
+ {
+    const struct vk_graphics_pipeline_state *state = &builder->graphics_state;
+-   const struct tu_shader *fs = pipeline->shaders[MESA_SHADER_FRAGMENT];
+ 
+-   if (builder->fragment_density_map || !fs || !fs->variant ||
+-       !tu_fs_disable_safe_for_occlusion_query(fs) || !state->ms || !state->rp ||
++   if (builder->fragment_density_map ||
++       !(builder->state & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT) ||
++       !state->ms || !state->rp ||
+        !vk_render_pass_state_has_attachment_info(state->rp) ||
+-       BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_MS_ALPHA_TO_COVERAGE_ENABLE))
++       BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_MS_ALPHA_TO_COVERAGE_ENABLE) ||
++       state->ms->alpha_to_coverage_enable)
+       return false;
+ 
+-   const struct vk_color_blend_state no_cb = {};
+-   const struct vk_color_blend_state *cb = &no_cb;
+    if (state->rp->attachments & MESA_VK_RP_ATTACHMENT_ANY_COLOR_BITS) {
+       if (!state->cb ||
+           BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_CB_ATTACHMENT_COUNT) ||
+           BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_CB_COLOR_WRITE_ENABLES) ||
+           BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_CB_WRITE_MASKS))
+          return false;
+-      cb = state->cb;
++
++      for (unsigned i = 0; i < state->cb->attachment_count; i++) {
++         if (state->rp->color_attachment_formats[i] == VK_FORMAT_UNDEFINED)
++            continue;
++
++         const struct vk_color_blend_attachment_state *att = &state->cb->attachments[i];
++         if ((state->cb->color_write_enables & (1u << i)) && att->write_mask != 0)
++            return false;
++      }
+    }
+ 
++   return true;
++}
++
++/* Whether the pipeline alone already says that the fragment shader is off. */
++static bool
++tu_pipeline_fs_never_runs(struct tu_pipeline_builder *builder,
++                          struct tu_pipeline *pipeline)
++{
++   const struct vk_graphics_pipeline_state *state = &builder->graphics_state;
++   const struct tu_shader *fs = pipeline->shaders[MESA_SHADER_FRAGMENT];
++
++   if (!fs || !fs->variant ||
++       !tu_fs_disable_safe_for_occlusion_query(fs) ||
++       !tu_pipeline_static_no_color_output(builder))
++      return false;
++
++   const struct vk_color_blend_state no_cb = {};
++   const struct vk_color_blend_state *cb =
++      (state->rp->attachments & MESA_VK_RP_ATTACHMENT_ANY_COLOR_BITS) ? state->cb : &no_cb;
++
+    return tu_calc_disable_fs(cb, state->rp, state->ms->alpha_to_coverage_enable,
+                              fs, false);
+ }
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 34389d4..6fde12c 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -4505,6 +4505,35 @@ tu6_get_tessmode(const struct nir_shader *shader)
+    }
+ }
+ 
++static thread_local bool tu_compile_depth_only_no_color_tls = false;
++
++void
++tu_compile_set_depth_only_no_color(bool enable);
++
++void
++tu_compile_set_depth_only_no_color(bool enable)
++{
++   tu_compile_depth_only_no_color_tls = enable;
++}
++
++static bool
++tu_fs_nir_safe_to_strip_for_depth_only(nir_shader *fs_nir)
++{
++   nir_shader_gather_info(fs_nir, nir_shader_get_entrypoint(fs_nir));
++
++   if (fs_nir->info.writes_memory || fs_nir->info.fs.uses_discard)
++      return false;
++
++   const uint64_t ds_outputs =
++      BITFIELD64_BIT(FRAG_RESULT_DEPTH) |
++      BITFIELD64_BIT(FRAG_RESULT_STENCIL) |
++      BITFIELD64_BIT(FRAG_RESULT_SAMPLE_MASK);
++   if (fs_nir->info.outputs_written & ds_outputs)
++      return false;
++
++   return true;
++}
++
+ VkResult
+ tu_compile_shaders(struct tu_device *device,
+                    VkPipelineCreateFlags2KHR pipeline_flags,
+@@ -4597,7 +4626,14 @@ tu_compile_shaders(struct tu_device *device,
+     */
+    {
+       nir_shader *depth_only_fs = NULL;
+-      if (exact_safe_constlen && !serialized_nir_out && !nir[MESA_SHADER_FRAGMENT]) {
++      bool replace_orig_fs = false;
++      const bool strip_with_fs =
++         tu_compile_depth_only_no_color_tls &&
++         nir[MESA_SHADER_FRAGMENT] &&
++         tu_fs_nir_safe_to_strip_for_depth_only(nir[MESA_SHADER_FRAGMENT]);
++
++      if (exact_safe_constlen && !serialized_nir_out &&
++          (!nir[MESA_SHADER_FRAGMENT] || strip_with_fs)) {
+          mesa_shader_stage last_geom = MESA_SHADER_NONE;
+          if (nir[MESA_SHADER_GEOMETRY])
+             last_geom = MESA_SHADER_GEOMETRY;
+@@ -4617,13 +4653,17 @@ tu_compile_shaders(struct tu_device *device,
+             nir_shader_gather_info(depth_only_fs,
+                                    nir_shader_get_entrypoint(depth_only_fs));
+             ir3_nir_lower_io(depth_only_fs);
++            if (nir[MESA_SHADER_FRAGMENT]) {
++               replace_orig_fs = true;
++               info[MESA_SHADER_FRAGMENT] = {};
++            }
+             nir[MESA_SHADER_FRAGMENT] = depth_only_fs;
+          }
+       }
+ 
+       tu_link_shaders(device, nir, MESA_SHADER_STAGES);
+ 
+-      if (depth_only_fs) {
++      if (depth_only_fs && !replace_orig_fs) {
+          nir[MESA_SHADER_FRAGMENT] = NULL;
+          ralloc_free(depth_only_fs);
+       }

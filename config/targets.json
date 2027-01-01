@@ -29,7 +29,7 @@
         "a810-a829", "a830-a840", "a8xx"
       ],
       "artifactStem": "peanuts-turnip-universal",
-      "mesonExtraArgs": []
+      "mesonExtraArgs": ["-Dfreedreno-tu-chips=all", "-Dfreedreno-cold-opt=-Oz"]
     },
     "a6xx-opt": {
       "id": "a6xx-opt",
@@ -51,7 +51,7 @@
       "supportsNovs": false,
       "profiles": ["a610-a619", "a630-a640", "a650-a660", "a6xx"],
       "artifactStem": "peanuts-turnip-a6xx-opt",
-      "mesonExtraArgs": []
+      "mesonExtraArgs": ["-Dfreedreno-tu-chips=a6xx", "-Dfreedreno-cold-opt=-Oz"]
     },
     "a7xx-opt": {
       "id": "a7xx-opt",
@@ -71,7 +71,7 @@
       "supportsNovs": true,
       "profiles": ["a710-a722", "a730", "a740", "a750"],
       "artifactStem": "peanuts-turnip-a7xx-opt",
-      "mesonExtraArgs": []
+      "mesonExtraArgs": ["-Dfreedreno-tu-chips=a7xx", "-Dfreedreno-cold-opt=-Oz"]
     },
     "a7xx-pgo": {
       "id": "a7xx-pgo",
@@ -92,7 +92,7 @@
       "supportsNovs": true,
       "profiles": ["a730", "a740", "a750"],
       "artifactStem": "peanuts-turnip-a7xx-pgo",
-      "mesonExtraArgs": []
+      "mesonExtraArgs": ["-Dfreedreno-tu-chips=a7xx", "-Dfreedreno-cold-opt=-Oz"]
     },
     "a8xx-gen8": {
       "id": "a8xx-gen8",
@@ -113,7 +113,7 @@
       "supportsNovs": false,
       "profiles": ["a810-a829", "a830-a840", "a8xx"],
       "artifactStem": "peanuts-turnip-a8xx-gen8",
-      "mesonExtraArgs": []
+      "mesonExtraArgs": ["-Dfreedreno-tu-chips=a8xx", "-Dfreedreno-cold-opt=-Oz"]
     }
   }
 }

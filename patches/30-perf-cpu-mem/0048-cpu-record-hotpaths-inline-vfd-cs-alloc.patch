@@ -1,0 +1,1680 @@
+From: 𝕏0L0™ <217132185+davdxpx@users.noreply.github.com>
+Subject: [PATCH] tu: inline VFD offsets, tu_cs_alloc, 5-dword desc emit, and cache ubwc_demotable
+SPDX-License-Identifier: GPL-3.0-only
+
+Inline VFD_INDEX_OFFSET/VFD_INSTANCE_START_OFFSET in tu_CmdDrawIndexed when offset is zero, inline tu_cs_alloc fast-path, emit 1-set graphics descriptors directly, cache ubwc_demotable on tu_image_view with a monotonic device flag, remove dead push/VB duplicates, and fix tu_pipeline.cc bandwidth braces.
+
+---
+diff --git a/src/freedreno/fdl/fd6_view.cc b/src/freedreno/fdl/fd6_view.cc
+index c7556ae..4d866cf 100644
+--- a/src/freedreno/fdl/fd6_view.cc
++++ b/src/freedreno/fdl/fd6_view.cc
+@@ -598,19 +598,34 @@ fdl6_view_init(struct fdl6_view *view, const struct fdl_layout **layouts,
+ FD_GENX(fdl6_view_init);
+ 
+ template <chip CHIP>
+-void
++[[gnu::hot]] void
+ fdl6_buffer_view_init(uint32_t *descriptor, enum pipe_format format,
+                       const uint8_t (&swiz)[4], uint64_t iova, uint32_t size,
+                       uint32_t struct_size_texels,
+                       enum fdl_ssbo_emulation_mode ssbo_emulation)
+ {
+-   unsigned elem_size = util_format_get_blocksize(format);
++   unsigned elem_size;
++   bool is_srgb = false;
++   if (likely(format == PIPE_FORMAT_R32_UINT)) {
++      elem_size = 4;
++   } else if (likely(format == PIPE_FORMAT_R16_UINT)) {
++      elem_size = 2;
++   } else if (likely(format == PIPE_FORMAT_R8_UINT)) {
++      elem_size = 1;
++   } else {
++      elem_size = util_format_get_blocksize(format);
++   }
+    unsigned elements = size / elem_size;
+ 
+    enum pipe_format buffer_format = format;
+-   if (buffer_format == PIPE_FORMAT_R64_SINT ||
+-       buffer_format == PIPE_FORMAT_R64_UINT) {
++   if (unlikely(buffer_format == PIPE_FORMAT_R64_SINT ||
++                buffer_format == PIPE_FORMAT_R64_UINT)) {
+       buffer_format = PIPE_FORMAT_R32G32_UINT;
++   } else if (elem_size > 4 ||
++              (format != PIPE_FORMAT_R32_UINT &&
++               format != PIPE_FORMAT_R16_UINT &&
++               format != PIPE_FORMAT_R8_UINT)) {
++      is_srgb = util_format_is_srgb(buffer_format);
+    }
+ 
+    struct fdl_view_args args = {
+@@ -618,7 +633,8 @@ fdl6_buffer_view_init(uint32_t *descriptor, enum pipe_format format,
+       .format = buffer_format,
+    };
+ 
+-   memset(descriptor, 0, 4 * FDL6_TEX_CONST_DWORDS);
++   for (unsigned i = 0; i < FDL6_TEX_CONST_DWORDS; i++)
++      descriptor[i] = 0;
+ 
+    if (CHIP <= A7XX) {
+       uint64_t base_iova = iova & ~0x3full;
+@@ -657,7 +673,7 @@ fdl6_buffer_view_init(uint32_t *descriptor, enum pipe_format format,
+          A6XX_TEX_MEMOBJ_0_SWAP(fd6_texture_swap(buffer_format, TILE6_LINEAR, false)) |
+          A6XX_TEX_MEMOBJ_0_FMT(fd6_texture_format(buffer_format, TILE6_LINEAR, false)) |
+          A6XX_TEX_MEMOBJ_0_MIPLVLS(0) | fdl6_texswiz<CHIP>(&args, false) |
+-         COND(util_format_is_srgb(buffer_format), A6XX_TEX_MEMOBJ_0_SRGB);
++         COND(is_srgb, A6XX_TEX_MEMOBJ_0_SRGB);
+       descriptor[1] = A6XX_TEX_MEMOBJ_1_WIDTH(elements & ((1 << 15) - 1)) |
+                      A6XX_TEX_MEMOBJ_1_HEIGHT(elements >> 15);
+       descriptor[2] = A6XX_TEX_MEMOBJ_2_STRUCTSIZETEXELS(struct_size_texels) |
+diff --git a/src/freedreno/fdl/freedreno_layout.h b/src/freedreno/fdl/freedreno_layout.h
+index b09f8a8..917a06b 100644
+--- a/src/freedreno/fdl/freedreno_layout.h
++++ b/src/freedreno/fdl/freedreno_layout.h
+@@ -499,7 +499,7 @@ enum fdl_ssbo_emulation_mode {
+ };
+ 
+ template <chip CHIP>
+-void
++[[gnu::hot]] void
+ fdl6_buffer_view_init(uint32_t *descriptor, enum pipe_format format,
+                       const uint8_t (&swiz)[4], uint64_t iova, uint32_t size,
+                       uint32_t struct_size_texels = 1,
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 31d2284..bda5814 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1702,11 +1702,9 @@ tu_autotune::find_or_create_rp_history(const rp_key &key)
+    return rp_history_handle(history.first->second);
+ }
+ 
+-void
++[[gnu::cold]] void
+ tu_autotune::reap_old_rp_histories()
+ {
+-   if (likely((reap_check_counter.fetch_add(1u, std::memory_order_relaxed) & 1023u) != 0u))
+-      return;
+ 
+    constexpr uint64_t REAP_INTERVAL_NS = 10'000'000'000; /* 10s */
+    uint64_t now = os_time_get_nano();
+@@ -1924,7 +1922,7 @@ tu_autotune::process_batch_preempt_data(rp_entry_batch &batch)
+    }
+ }
+ 
+-struct tu_cs *
++[[gnu::hot]] struct tu_cs *
+ tu_autotune::on_submit(struct tu_cmd_buffer **cmd_buffers, uint32_t cmd_buffer_count)
+ {
+ 
+@@ -1932,9 +1930,12 @@ tu_autotune::on_submit(struct tu_cmd_buffer **cmd_buffers, uint32_t cmd_buffer_c
+     * entries. It's also important that any entries are processed here because we always want to ensure that we've
+     * processed all entries from prior CBs before we submit any new CBs with the same RP to the GPU.
+     */
+-   process_entries();
+-   cleanup_latency_tracking();
+-   reap_old_rp_histories();
++   if (unlikely(!active_batches.empty()))
++      process_entries();
++   if (unlikely(active_config.load().test(mod_flag::PREEMPT_OPTIMIZE)))
++      cleanup_latency_tracking();
++   if (unlikely((reap_check_counter.fetch_add(1u, std::memory_order_relaxed) & 1023u) == 0u))
++      reap_old_rp_histories();
+ 
+    bool has_results = false;
+    for (uint32_t i = 0; i < cmd_buffer_count; i++) {
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 6a66e71..efbb4cb 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -26,6 +26,7 @@
+ #include "tu_knl.h"
+ #include "tu_perfetto.h"
+ #include "tu_query_pool.h"
++#include "tu_sampler.h"
+ #include "tu_scratch_ram.h"
+ #include "tu_subsampled_image.h"
+ #include "tu_tile_config.h"
+@@ -2364,15 +2365,18 @@ tu6_emit_tile_store_cs(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+ 
+ }
+ 
+-void
++[[gnu::hot]] void
+ tu_disable_draw_states(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+ {
+-   tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3);
+-   tu_cs_emit(cs, CP_SET_DRAW_STATE__0_COUNT(0) |
+-                     CP_SET_DRAW_STATE__0_DISABLE_ALL_GROUPS |
+-                     CP_SET_DRAW_STATE__0_GROUP_ID(0));
+-   tu_cs_emit(cs, CP_SET_DRAW_STATE__1_ADDR_LO(0));
+-   tu_cs_emit(cs, CP_SET_DRAW_STATE__2_ADDR_HI(0));
++   tu_cs_reserve(cs, 4);
++   uint32_t *cur = tu_cs_emit_begin(cs);
++   cur[0] = pm4_pkt7_hdr(CP_SET_DRAW_STATE, 3);
++   cur[1] = CP_SET_DRAW_STATE__0_COUNT(0) |
++            CP_SET_DRAW_STATE__0_DISABLE_ALL_GROUPS |
++            CP_SET_DRAW_STATE__0_GROUP_ID(0);
++   cur[2] = CP_SET_DRAW_STATE__1_ADDR_LO(0);
++   cur[3] = CP_SET_DRAW_STATE__2_ADDR_HI(0);
++   tu_cs_emit_end(cs, cur + 4);
+ 
+    cmd->state.emitted_opt_stages = 0;
+    cmd->state.dirty |= TU_CMD_DIRTY_DRAW_STATE;
+@@ -3468,6 +3472,8 @@ tu_trace_end_render_pass(struct tu_cmd_buffer *cmd, bool gmem,
+ static ALWAYS_INLINE void
+ tu_renderpass_begin(struct tu_cmd_buffer *cmd)
+ {
++   cmd->state.cached_drawcall_bw_valid = false;
++
+    if (cmd->state.pass->warn_fdm_force_disabled) {
+       trace_warning_fdm_force_disabled(&cmd->trace, &cmd->cs, cmd);
+    }
+@@ -3711,38 +3717,142 @@ tu6_sysmem_render_begin(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+    tu_reset_early_preamble(cmd->device->physical_device, cs);
+ 
+    assert(fb->width > 0 && fb->height > 0);
+-   tu6_emit_window_scissor<CHIP>(cs, 0, 0, fb->width - 1, fb->height - 1);
+-   tu6_emit_window_offset<CHIP>(cs, 0, 0);
+-
+-   tu6_emit_bin_size<CHIP>(cs, 0, 0, {
+-      .render_mode = RENDERING_PASS,
+-      .force_lrz_write_dis =
+-         !cmd->device->physical_device->info->props.has_lrz_feedback,
+-      .buffers_location = BUFFERS_IN_SYSMEM,
+-      .lrz_feedback_zmode_mask =
+-         cmd->device->physical_device->info->props.has_lrz_feedback
+-            ? LRZ_FEEDBACK_EARLY_Z_OR_EARLY_Z_LATE_Z
+-            : LRZ_FEEDBACK_NONE,
+-   });
++   const bool has_lrz_feedback =
++      cmd->device->physical_device->info->props.has_lrz_feedback;
++   const enum a6xx_lrz_feedback_mask feedback_mask =
++      has_lrz_feedback ? LRZ_FEEDBACK_EARLY_Z_OR_EARLY_Z_LATE_Z
++                       : LRZ_FEEDBACK_NONE;
+ 
+-   if (CHIP >= A7XX) {
+-      tu7_emit_sysmem_render_begin_regs<CHIP>(cmd, cs);
+-   }
++   if (CHIP < A8XX) {
++      const struct tu_reg_value ws_tl = GRAS_SC_WINDOW_SCISSOR_TL(CHIP, .x = 0, .y = 0);
++      const struct tu_reg_value ws_br = GRAS_SC_WINDOW_SCISSOR_BR(CHIP, .x = fb->width - 1, .y = fb->height - 1);
++      const struct tu_reg_value a2d_tl = GRAS_A2D_SCISSOR_TL(CHIP, .x = 0, .y = 0);
++      const struct tu_reg_value a2d_br = GRAS_A2D_SCISSOR_BR(CHIP, .x = fb->width - 1, .y = fb->height - 1);
++      const struct tu_reg_value wo_rb = A6XX_RB_WINDOW_OFFSET(.x = 0, .y = 0);
++      const struct tu_reg_value wo_rbr = A6XX_RB_RESOLVE_WINDOW_OFFSET(.x = 0, .y = 0);
++      const struct tu_reg_value wo_sp = SP_WINDOW_OFFSET(CHIP, .x = 0, .y = 0);
++      const struct tu_reg_value wo_tp = A6XX_TPL1_WINDOW_OFFSET(.x = 0, .y = 0);
++      const struct tu_reg_value gras_bin = GRAS_SC_BIN_CNTL(CHIP,
++         .binw = 0, .binh = 0,
++         .render_mode = RENDERING_PASS,
++         .force_lrz_write_dis = !has_lrz_feedback,
++         .buffers_location = BUFFERS_IN_SYSMEM,
++         .lrz_feedback_zmode_mask = feedback_mask);
++      const struct tu_reg_value rb_bin = RB_CNTL(CHIP,
++         .binw = 0, .binh = 0,
++         .render_mode = RENDERING_PASS,
++         .force_lrz_write_dis = !has_lrz_feedback,
++         .buffers_location = BUFFERS_IN_SYSMEM,
++         .lrz_feedback_zmode_mask = feedback_mask);
+ 
+-   tu_set_render_mode<CHIP>(cs, {RM6_DIRECT_RENDER});
++      if (CHIP >= A7XX) {
++         const struct tu_reg_value wo_a2d = TPL1_A2D_WINDOW_OFFSET(CHIP, .x = 0, .y = 0);
++         const struct tu_reg_value rb_buf = RB_BUFFER_CNTL(CHIP,
++            .z_sysmem = true, .s_sysmem = true,
++            .rt0_sysmem = true, .rt1_sysmem = true,
++            .rt2_sysmem = true, .rt3_sysmem = true,
++            .rt4_sysmem = true, .rt5_sysmem = true,
++            .rt6_sysmem = true, .rt7_sysmem = true);
++         const struct tu_reg_value rb_clr = RB_CLEAR_TARGET(CHIP, .clear_mode = CLEAR_MODE_SYSMEM);
++
++         tu_cs_reserve(cs, 29);
++         uint32_t *cur = tu_cs_emit_begin(cs);
++         cur[0] = pm4_pkt4_hdr(ws_tl.reg, 2);
++         cur[1] = ws_tl.value;
++         cur[2] = ws_br.value;
++         cur[3] = pm4_pkt4_hdr(a2d_tl.reg, 2);
++         cur[4] = a2d_tl.value;
++         cur[5] = a2d_br.value;
++         cur[6] = pm4_pkt7_hdr(CP_CONTEXT_REG_BUNCH, 10);
++         cur[7] = wo_rb.reg;
++         cur[8] = wo_rb.value;
++         cur[9] = wo_rbr.reg;
++         cur[10] = wo_rbr.value;
++         cur[11] = wo_sp.reg;
++         cur[12] = wo_sp.value;
++         cur[13] = wo_tp.reg;
++         cur[14] = wo_tp.value;
++         cur[15] = wo_a2d.reg;
++         cur[16] = wo_a2d.value;
++         cur[17] = pm4_pkt4_hdr(gras_bin.reg, 1);
++         cur[18] = gras_bin.value;
++         cur[19] = pm4_pkt4_hdr(rb_bin.reg, 1);
++         cur[20] = rb_bin.value;
++         cur[21] = pm4_pkt4_hdr(rb_buf.reg, 1);
++         cur[22] = rb_buf.value;
++         cur[23] = pm4_pkt4_hdr(rb_clr.reg, 1);
++         cur[24] = rb_clr.value;
++         cur[25] = pm4_pkt7_hdr(CP_SET_MARKER, 1);
++         cur[26] = A6XX_CP_SET_MARKER_0_MODE(RM6_DIRECT_RENDER);
++         cur[27] = pm4_pkt7_hdr(CP_SKIP_IB2_ENABLE_GLOBAL, 1);
++         cur[28] = 0x0;
++         tu_cs_emit_end(cs, cur + 29);
++      } else {
++         tu_cs_reserve(cs, 23);
++         uint32_t *cur = tu_cs_emit_begin(cs);
++         cur[0] = pm4_pkt4_hdr(ws_tl.reg, 2);
++         cur[1] = ws_tl.value;
++         cur[2] = ws_br.value;
++         cur[3] = pm4_pkt4_hdr(a2d_tl.reg, 2);
++         cur[4] = a2d_tl.value;
++         cur[5] = a2d_br.value;
++         cur[6] = pm4_pkt7_hdr(CP_CONTEXT_REG_BUNCH, 8);
++         cur[7] = wo_rb.reg;
++         cur[8] = wo_rb.value;
++         cur[9] = wo_rbr.reg;
++         cur[10] = wo_rbr.value;
++         cur[11] = wo_sp.reg;
++         cur[12] = wo_sp.value;
++         cur[13] = wo_tp.reg;
++         cur[14] = wo_tp.value;
++         cur[15] = pm4_pkt4_hdr(gras_bin.reg, 1);
++         cur[16] = gras_bin.value;
++         cur[17] = pm4_pkt4_hdr(rb_bin.reg, 1);
++         cur[18] = rb_bin.value;
++         cur[19] = pm4_pkt7_hdr(CP_SET_MARKER, 1);
++         cur[20] = A6XX_CP_SET_MARKER_0_MODE(RM6_DIRECT_RENDER);
++         cur[21] = pm4_pkt7_hdr(CP_SKIP_IB2_ENABLE_GLOBAL, 1);
++         cur[22] = 0x0;
++         tu_cs_emit_end(cs, cur + 23);
++      }
++   } else {
++      tu6_emit_window_scissor<CHIP>(cs, 0, 0, fb->width - 1, fb->height - 1);
++      tu6_emit_window_offset<CHIP>(cs, 0, 0);
++      tu6_emit_bin_size<CHIP>(cs, 0, 0, {
++         .render_mode = RENDERING_PASS,
++         .force_lrz_write_dis = !has_lrz_feedback,
++         .buffers_location = BUFFERS_IN_SYSMEM,
++         .lrz_feedback_zmode_mask = feedback_mask,
++      });
++      tu7_emit_sysmem_render_begin_regs<CHIP>(cmd, cs);
+ 
+-   /* A7XX TODO: blob doesn't use CP_SKIP_IB2_ENABLE_* */
+-   {
+-      tu_cs_reserve(cs, 2);
++      tu_cs_reserve(cs, 4);
+       uint32_t *cur = tu_cs_emit_begin(cs);
+-      cur[0] = pm4_pkt7_hdr(CP_SKIP_IB2_ENABLE_GLOBAL, 1);
+-      cur[1] = 0x0;
+-      tu_cs_emit_end(cs, cur + 2);
++      cur[0] = pm4_pkt7_hdr(CP_SET_MARKER, 1);
++      cur[1] = A8XX_CP_SET_MARKER_0_MODE(RM6_DIRECT_RENDER);
++      cur[2] = pm4_pkt7_hdr(CP_SKIP_IB2_ENABLE_GLOBAL, 1);
++      cur[3] = 0x0;
++      tu_cs_emit_end(cs, cur + 4);
+    }
+ 
+    tu_emit_cache_flush_ccu<CHIP>(cmd, cs, TU_CMD_CCU_SYSMEM);
+ 
+-   {
++   /* Reset bin scaling alongside visibility override and CP_SET_MODE. */
++   if (cmd->device->physical_device->info->props.has_hw_bin_scaling) {
++      const struct tu_reg_value gras_fov = GRAS_BIN_FOVEAT(CHIP);
++      const struct tu_reg_value rb_fov = RB_BIN_FOVEAT(CHIP);
++      tu_cs_reserve(cs, 8);
++      uint32_t *cur = tu_cs_emit_begin(cs);
++      cur[0] = pm4_pkt7_hdr(CP_SET_VISIBILITY_OVERRIDE, 1);
++      cur[1] = 0x1;
++      cur[2] = pm4_pkt7_hdr(CP_SET_MODE, 1);
++      cur[3] = 0x0;
++      cur[4] = pm4_pkt4_hdr(gras_fov.reg, 1);
++      cur[5] = gras_fov.value;
++      cur[6] = pm4_pkt4_hdr(rb_fov.reg, 1);
++      cur[7] = rb_fov.value;
++      tu_cs_emit_end(cs, cur + 8);
++   } else {
+       tu_cs_reserve(cs, 4);
+       uint32_t *cur = tu_cs_emit_begin(cs);
+       cur[0] = pm4_pkt7_hdr(CP_SET_VISIBILITY_OVERRIDE, 1);
+@@ -3752,12 +3862,6 @@ tu6_sysmem_render_begin(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+       tu_cs_emit_end(cs, cur + 4);
+    }
+ 
+-   /* Reset bin scaling. */
+-   if (cmd->device->physical_device->info->props.has_hw_bin_scaling) {
+-      tu_cs_emit_regs(cs, GRAS_BIN_FOVEAT(CHIP));
+-      tu_cs_emit_regs(cs, RB_BIN_FOVEAT(CHIP));
+-   }
+-
+    cmd->device->autotune->init_renderpass(rp_ctx, true, 0);
+    cmd->device->autotune->begin_renderpass(cmd, cs, rp_ctx);
+ 
+@@ -3774,7 +3878,8 @@ tu6_sysmem_render_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+     */
+    tu6_emit_sysmem_resolves<CHIP>(cmd, cs, cmd->state.subpass);
+ 
+-   tu_cs_emit_call(cs, &cmd->draw_epilogue_cs);
++   if (unlikely(cmd->draw_epilogue_cs.entry_count > 0))
++      tu_cs_emit_call(cs, &cmd->draw_epilogue_cs);
+ 
+    if (cmd->state.fdm_any_subsampled) {
+       for (unsigned i = 0; i < cmd->state.pass->attachment_count; i++) {
+@@ -4234,7 +4339,8 @@ static void
+ tu6_tile_render_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+                     tu_autotune::rp_ctx_t rp_ctx)
+ {
+-   tu_cs_emit_call(cs, &cmd->draw_epilogue_cs);
++   if (unlikely(cmd->draw_epilogue_cs.entry_count > 0))
++      tu_cs_emit_call(cs, &cmd->draw_epilogue_cs);
+ 
+    tu_lrz_tiling_end<CHIP>(cmd, cs);
+ 
+@@ -4369,7 +4475,7 @@ tu_emit_subsampled(struct tu_cmd_buffer *cmd,
+ }
+ 
+ template <chip CHIP>
+-static void
++[[gnu::noinline]] static void
+ tu_cmd_render_tiles(struct tu_cmd_buffer *cmd,
+                     tu_autotune::rp_ctx_t rp_ctx,
+                     const VkOffset2D *fdm_offsets)
+@@ -4578,14 +4684,16 @@ tu_wait_pending_occlusion_queries(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+ }
+ 
+ template <chip CHIP>
+-void
++[[gnu::hot]] void
+ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
+               const VkOffset2D *fdm_offsets)
+ {
+-   if (cmd_buffer->state.rp.has_tess)
++   if (unlikely(cmd_buffer->state.rp.has_tess))
+       tu6_lazy_emit_tessfactor_addr<CHIP>(cmd_buffer);
+ 
+-   tu_autotune::rp_key_opt rp_key = cmd_buffer->device->autotune->emit_preempt_latency_tracking_rp_hash(cmd_buffer);
++   tu_autotune::rp_key_opt rp_key = std::nullopt;
++   if (unlikely(cmd_buffer->autotune_ctx.tracks_preempt_latency()))
++      rp_key = cmd_buffer->device->autotune->emit_preempt_latency_tracking_rp_hash(cmd_buffer);
+ 
+    tu_occlusion_query_render_begin<CHIP>(cmd_buffer);
+ 
+@@ -4610,8 +4718,11 @@ static void tu_reset_render_pass(struct tu_cmd_buffer *cmd_buffer)
+       rendered */
+    tu_cs_discard_entries(&cmd_buffer->draw_cs);
+    tu_cs_begin(&cmd_buffer->draw_cs);
+-   tu_cs_discard_entries(&cmd_buffer->draw_epilogue_cs);
+-   tu_cs_begin(&cmd_buffer->draw_epilogue_cs);
++   if (unlikely(cmd_buffer->draw_epilogue_cs.entry_count > 0 ||
++                !tu_cs_is_empty(&cmd_buffer->draw_epilogue_cs))) {
++      tu_cs_discard_entries(&cmd_buffer->draw_epilogue_cs);
++      tu_cs_begin(&cmd_buffer->draw_epilogue_cs);
++   }
+ 
+    cmd_buffer->state.pass = NULL;
+    cmd_buffer->state.subpass = NULL;
+@@ -5137,11 +5248,16 @@ tu_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer,
+    cmd->state.vertex_buffers.iova =
+       tu_cs_draw_state(&cmd->sub_cs, &cs, cmd->state.vertex_buffers.size).iova;
+ 
++   uint32_t *cur = tu_cs_emit_begin(&cs);
+    for (uint32_t i = 0; i < cmd->state.max_vbs_bound; i++) {
+-      tu_cs_emit_regs(&cs,
+-                      A6XX_VFD_VERTEX_BUFFER_BASE(i, .qword = cmd->state.vb[i].base),
+-                      A6XX_VFD_VERTEX_BUFFER_SIZE(i, cmd->state.vb[i].size));
++      const uint64_t base = cmd->state.vb[i].base;
++      cur[0] = pm4_pkt4_hdr(REG_A6XX_VFD_VERTEX_BUFFER_BASE(i), 3);
++      cur[1] = static_cast<uint32_t>(base);
++      cur[2] = static_cast<uint32_t>(base >> 32);
++      cur[3] = cmd->state.vb[i].size;
++      cur += 4;
+    }
++   tu_cs_emit_end(&cs, cur);
+ 
+    cmd->state.dirty |= TU_CMD_DIRTY_VERTEX_BUFFERS;
+ }
+@@ -5200,7 +5316,7 @@ tu_CmdBindIndexBuffer2KHR(VkCommandBuffer commandBuffer,
+ TU_GENX(tu_CmdBindIndexBuffer2KHR);
+ 
+ template <chip CHIP>
+-static void
++[[gnu::hot]] static void
+ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+                          VkPipelineBindPoint bind_point)
+ {
+@@ -5209,6 +5325,33 @@ tu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,
+    uint32_t sp_bindless_base_reg, hlsq_bindless_base_reg;
+    struct tu_cs *cs, state_cs;
+ 
++   if (CHIP >= A7XX && bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS &&
++       likely(descriptors_state->max_sets_bound == 1 &&
++              !descriptors_state->max_dynamic_offset_size)) {
++      struct tu_cs_memory mem;
++      VkResult res = tu_cs_alloc(&cmd->sub_cs, 5, 1, &mem);
++      if (unlikely(res != VK_SUCCESS)) {
++         vk_command_buffer_set_error(&cmd->vk, res);
++         cmd->state.desc_sets = (struct tu_draw_state) {};
++         return;
++      }
++      const uint64_t iova0 = descriptors_state->set_iova[0];
++      const struct tu_reg_value upd =
++         (CHIP >= A8XX) ? A6XX_SP_GFX_BINDLESS_INVALIDATE(1)
++                        : SP_UPDATE_CNTL(CHIP, .gfx_bindless = 0xff);
++      mem.map[0] = pm4_pkt4_hdr(__SP_GFX_BINDLESS_BASE_DESCRIPTOR<CHIP>(0, {}).reg, 2);
++      mem.map[1] = static_cast<uint32_t>(iova0);
++      mem.map[2] = static_cast<uint32_t>(iova0 >> 32);
++      mem.map[3] = pm4_pkt4_hdr(upd.reg, 1);
++      mem.map[4] = upd.value;
++      cmd->state.desc_sets = (struct tu_draw_state) {
++         .iova = mem.iova,
++         .size = 5,
++         .writeable = cmd->sub_cs.writeable,
++      };
++      return;
++   }
++
+    if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+       sp_bindless_base_reg = __SP_GFX_BINDLESS_BASE_DESCRIPTOR<CHIP>(0, {}).reg;
+       hlsq_bindless_base_reg = REG_A6XX_HLSQ_BINDLESS_BASE(0);
+@@ -5671,10 +5814,8 @@ tu_push_descriptor_set(struct tu_cmd_buffer *cmd,
+ 
+       if (likely(descriptorWriteCount > 0)) {
+          tu_update_descriptor_sets<CHIP>(cmd->device, tu_descriptor_set_to_handle(set),
+-                                         descriptorWriteCount,
+-                                         pDescriptorWrites, 0, NULL);
++                                         descriptorWriteCount, pDescriptorWrites, 0, NULL);
+       }
+-
+       memcpy(set_mem.map, set->mapped_ptr, layout->size);
+       set->va = set_mem.iova;
+    }
+@@ -6216,8 +6357,10 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
+    }
+    cmd->state.pipeline_disable_fs = pipeline->disable_fs.valid;
+ 
+-   if (pipeline->bandwidth.valid)
++   if (pipeline->bandwidth.valid) {
+       cmd->state.bandwidth = pipeline->bandwidth;
++      cmd->state.cached_drawcall_bw_valid = false;
++   }
+    cmd->state.pipeline_bandwidth = pipeline->bandwidth.valid;
+ 
+    /* Ignore pipeline's enabled depth/stencil state if render pass doesn't provide
+@@ -7016,15 +7159,18 @@ tu_ubwc_barrier(struct tu_cmd_buffer *cmd, const VkDependencyInfo *dep_info)
+ static ALWAYS_INLINE void
+ tu_ubwc_begin_attachments(struct tu_cmd_buffer *cmd, bool resuming, bool suspending)
+ {
+-   if (!cmd->device->physical_device->info->props.ubwc_demotable)
++   if (!cmd->device->physical_device->info->props.ubwc_demotable ||
++       !__atomic_load_n(&cmd->device->has_ubwc_demotable_images, __ATOMIC_ACQUIRE)) {
++      cmd->state.rp_has_demotable_ubwc = false;
+       return;
++   }
+ 
+    const struct tu_render_pass *pass = cmd->state.pass;
+    bool demotable = false;
+ 
+    for (unsigned i = 0; i < pass->attachment_count; i++) {
+       const struct tu_image_view *iview = cmd->state.attachments[i];
+-      if (!iview || !iview->image->ubwc_demotable)
++      if (!iview || !iview->ubwc_demotable)
+          continue;
+       demotable = true;
+       if (iview->foreign)
+@@ -7040,7 +7186,7 @@ tu_ubwc_begin_attachments(struct tu_cmd_buffer *cmd, bool resuming, bool suspend
+ 
+    for (unsigned i = 0; i < pass->attachment_count; i++) {
+       const struct tu_image_view *iview = cmd->state.attachments[i];
+-      if (!iview || !iview->image->ubwc_demotable)
++      if (!iview || !iview->ubwc_demotable)
+          continue;
+ 
+       if (pass->attachments[i].initial_undefined)
+@@ -7071,7 +7217,7 @@ tu_ubwc_end_attachments(struct tu_cmd_buffer *cmd)
+ 
+    for (unsigned i = 0; i < cmd->state.pass->attachment_count; i++) {
+       const struct tu_image_view *iview = cmd->state.attachments[i];
+-      if (!iview || !iview->image->ubwc_demotable)
++      if (!iview || !iview->ubwc_demotable)
+          continue;
+       if (iview->swapped)
+          TU_CALLX(cmd->device, tu_image_view_swap)(cmd, iview, false);
+@@ -8221,40 +8367,30 @@ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ 
+    {
+       struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
+-      if (pRenderingInfo->colorAttachmentCount > 0) {
+-         bool need_ral = !BITSET_TEST(dyn->set, MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP);
+-         if (!need_ral) {
+-            for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount; i++) {
+-               if (dyn->cal.color_map[i] != i) {
+-                  need_ral = true;
+-                  break;
+-               }
+-            }
+-         }
+-         if (unlikely(need_ral)) {
+-            const VkRenderingAttachmentLocationInfoKHR ral_info = {
+-               .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_LOCATION_INFO_KHR,
+-               .colorAttachmentCount = pRenderingInfo->colorAttachmentCount,
+-            };
+-            vk_cmd_set_rendering_attachment_locations(&cmd->vk, &ral_info);
+-         }
+-      }
+-
++      const uint32_t n = pRenderingInfo->colorAttachmentCount;
++      bool need_ral = n > 0 && !BITSET_TEST(dyn->set, MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP);
+       bool need_rial = !BITSET_TEST(dyn->set, MESA_VK_DYNAMIC_INPUT_ATTACHMENT_MAP) ||
+                        dyn->ial.depth_att != MESA_VK_ATTACHMENT_NO_INDEX ||
+                        dyn->ial.stencil_att != MESA_VK_ATTACHMENT_NO_INDEX;
+-      if (!need_rial) {
+-         for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount; i++) {
+-            if (dyn->ial.color_map[i] != i) {
++      if (likely(!need_ral || !need_rial)) {
++         for (uint32_t i = 0; i < n; i++) {
++            if (dyn->cal.color_map[i] != i)
++               need_ral = true;
++            if (dyn->ial.color_map[i] != i)
+                need_rial = true;
+-               break;
+-            }
+          }
+       }
++      if (unlikely(need_ral)) {
++         const VkRenderingAttachmentLocationInfoKHR ral_info = {
++            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_LOCATION_INFO_KHR,
++            .colorAttachmentCount = n,
++         };
++         vk_cmd_set_rendering_attachment_locations(&cmd->vk, &ral_info);
++      }
+       if (unlikely(need_rial)) {
+          const VkRenderingInputAttachmentIndexInfoKHR rial_info = {
+             .sType = VK_STRUCTURE_TYPE_RENDERING_INPUT_ATTACHMENT_INDEX_INFO_KHR,
+-            .colorAttachmentCount = pRenderingInfo->colorAttachmentCount,
++            .colorAttachmentCount = n,
+          };
+          vk_common_CmdSetRenderingInputAttachmentIndicesKHR(commandBuffer, &rial_info);
+       }
+@@ -8734,16 +8870,20 @@ tu7_emit_inline_ubo(struct tu_cs *cs,
+    uint64_t iova = tu_cs_emit_data_nop(cs, reinterpret_cast<uint32_t *>(addresses),
+                                        const_state->num_inline_ubos * 2, 4);
+ 
+-   tu_cs_emit_pkt7(cs, tu6_stage2opcode(type), 5);
+-   tu_cs_emit(cs, CP_LOAD_STATE6_0_DST_OFF(offset) |
++   int size_vec4s = DIV_ROUND_UP(const_state->num_inline_ubos * 2, 4);
++   tu_cs_reserve(cs, 6);
++   uint32_t *cur = tu_cs_emit_begin(cs);
++   cur[0] = pm4_pkt7_hdr(tu6_stage2opcode(type), 5);
++   cur[1] = CP_LOAD_STATE6_0_DST_OFF(offset) |
+             CP_LOAD_STATE6_0_STATE_TYPE(ST6_UBO) |
+             CP_LOAD_STATE6_0_STATE_SRC(SS6_DIRECT) |
+             CP_LOAD_STATE6_0_STATE_BLOCK(tu6_stage2shadersb(type)) |
+-            CP_LOAD_STATE6_0_NUM_UNIT(1));
+-   tu_cs_emit(cs, CP_LOAD_STATE6_1_EXT_SRC_ADDR(0));
+-   tu_cs_emit(cs, CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(0));
+-   int size_vec4s = DIV_ROUND_UP(const_state->num_inline_ubos * 2, 4);
+-   tu_cs_emit_qw(cs, iova | (static_cast<uint64_t>(A6XX_UBO_1_SIZE(size_vec4s)) << 32));
++            CP_LOAD_STATE6_0_NUM_UNIT(1);
++   cur[2] = CP_LOAD_STATE6_1_EXT_SRC_ADDR(0);
++   cur[3] = CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(0);
++   cur[4] = static_cast<uint32_t>(iova);
++   cur[5] = static_cast<uint32_t>(iova >> 32) | A6XX_UBO_1_SIZE(size_vec4s);
++   tu_cs_emit_end(cs, cur + 6);
+ }
+ 
+ static void
+@@ -8778,17 +8918,18 @@ tu6_emit_shared_consts(struct tu_cs *cs,
+       enum a6xx_state_type st = compute ? ST6_UBO : ST6_CONSTANTS;
+       uint32_t cp_load_state = compute ? CP_LOAD_STATE6_FRAG : CP_LOAD_STATE6;
+ 
+-      tu_cs_emit_pkt7(cs, cp_load_state, 3 + num_units);
+-      tu_cs_emit(cs, CP_LOAD_STATE6_0_DST_OFF(offset) |
+-            CP_LOAD_STATE6_0_STATE_TYPE(st) |
+-            CP_LOAD_STATE6_0_STATE_SRC(SS6_DIRECT) |
+-            CP_LOAD_STATE6_0_STATE_BLOCK(SB6_UAV) |
+-            CP_LOAD_STATE6_0_NUM_UNIT(num_units));
+-      tu_cs_emit(cs, 0);
+-      tu_cs_emit(cs, 0);
+-
+-      for (unsigned i = 0; i < num_units; i++)
+-         tu_cs_emit(cs, push_constants[i + offset]);
++      tu_cs_reserve(cs, 4 + num_units);
++      uint32_t *cur = tu_cs_emit_begin(cs);
++      cur[0] = pm4_pkt7_hdr(cp_load_state, 3 + num_units);
++      cur[1] = CP_LOAD_STATE6_0_DST_OFF(offset) |
++               CP_LOAD_STATE6_0_STATE_TYPE(st) |
++               CP_LOAD_STATE6_0_STATE_SRC(SS6_DIRECT) |
++               CP_LOAD_STATE6_0_STATE_BLOCK(SB6_UAV) |
++               CP_LOAD_STATE6_0_NUM_UNIT(num_units);
++      cur[2] = 0;
++      cur[3] = 0;
++      memcpy(cur + 4, push_constants + offset, num_units * sizeof(uint32_t));
++      tu_cs_emit_end(cs, cur + 4 + num_units);
+    }
+ }
+ 
+@@ -9487,7 +9628,7 @@ tu7_emit_fs_params(struct tu_cmd_buffer *cmd)
+    cmd->state.fs_params = tu_cs_end_draw_state(&cmd->sub_cs, &cs);
+ }
+ 
+-static void
++[[gnu::hot]] static void
+ tu_emit_fs_params(struct tu_cmd_buffer *cmd)
+ {
+    if (cmd->device->compiler->info->props.load_shader_consts_via_preamble)
+@@ -9541,13 +9682,36 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+     * hang comes with Qualcomm's driver. No hang was seen between two draws
+     * that both spill.
+     */
++   bool dyn_dirty = !BITSET_IS_EMPTY(cmd->vk.dynamic_graphics_state.dirty);
++   uint32_t dirty = cmd->state.dirty;
++
++   if (likely(!dyn_dirty &&
++              !(dirty & ~TU_CMD_DIRTY_COMPUTE_DESC_SETS) &&
++              !cmd->state.stale_draw_states &&
++              cmd->state.cached_drawcall_bw_valid &&
++              cmd->state.last_draw_indexed == indexed &&
++              !cmd->state.renderpass_cache.flush_bits &&
++              likely(!tu_env.debug) &&
++              likely(!program->uses_ray_intersection))) {
++      trace_start_draw(
++         &cmd->rp_trace, &cmd->draw_cs, cmd, draw_count,
++         const_cast<char *>(program->stage_blake3[MESA_SHADER_VERTEX]),
++         const_cast<char *>(program->stage_blake3[MESA_SHADER_TESS_CTRL]),
++         const_cast<char *>(program->stage_blake3[MESA_SHADER_TESS_EVAL]),
++         const_cast<char *>(program->stage_blake3[MESA_SHADER_GEOMETRY]),
++         const_cast<char *>(program->stage_blake3[MESA_SHADER_FRAGMENT]));
++      rp->drawcall_count++;
++      rp->drawcall_bandwidth_per_sample_sum += cmd->state.cached_drawcall_bw;
++      return VK_SUCCESS;
++   }
++
+    if ((uint32_t) cmd->device->physical_device->dev_id.chip_id == 0x43050a01) {
+       const struct tu_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
+       const struct ir3_shader_variant *v = vs ? vs->variant : NULL;
+       /* The binning pass runs a variant of its own. */
+       uint8_t spills = (v && v->pvtmem_size > 0 ? 1 : 0) |
+                        (v && v->binning && v->binning->pvtmem_size > 0 ? 2 : 0);
+-      if (spills != cmd->state.last_draw_spilled)
++      if (unlikely(spills != cmd->state.last_draw_spilled))
+          tu_cs_emit_wfi(cs);
+       cmd->state.last_draw_spilled = spills;
+    }
+@@ -9570,75 +9734,96 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       TU_CMD_DIRTY_SUBPASS | TU_CMD_DIRTY_FDM | TU_CMD_DIRTY_PER_VIEW_VIEWPORT |
+       TU_CMD_DIRTY_DISABLE_FS | TU_CMD_DIRTY_SHADING_RATE | TU_CMD_DIRTY_RAST |
+       TU_CMD_DIRTY_RAST_ORDER | TU_CMD_DIRTY_FEEDBACK_LOOPS;
+-   bool dyn_dirty = !BITSET_IS_EMPTY(cmd->vk.dynamic_graphics_state.dirty);
+-   if (dyn_dirty || (cmd->state.dirty & draw_state_dirty) ||
++   if (dyn_dirty || (dirty & draw_state_dirty) ||
+        cmd->state.stale_draw_states) {
+       dynamic_draw_state_dirty = tu_emit_draw_state<CHIP>(cmd);
++      dirty = cmd->state.dirty;
+    }
+ 
+    /* Primitive restart value works in non-indexed draws, we have to disable
+     * prim restart for such draws since we may read stale restart index.
+     */
+-   if (cmd->state.last_draw_indexed != indexed) {
++   if (unlikely(cmd->state.last_draw_indexed != indexed)) {
+       cmd->state.last_draw_indexed = indexed;
+       BITSET_SET(cmd->vk.dynamic_graphics_state.dirty,
+                  MESA_VK_DYNAMIC_IA_PRIMITIVE_RESTART_ENABLE);
+       dyn_dirty = true;
+    }
+ 
++   if (unlikely(dyn_dirty || !cmd->state.cached_drawcall_bw_valid ||
++                (dirty & (TU_CMD_DIRTY_SUBPASS | TU_CMD_DIRTY_PROGRAM |
++                          TU_CMD_DIRTY_DRAW_STATE)))) {
++      uint32_t bw = cmd->state.bandwidth.color_bandwidth_per_sample;
++      const uint32_t depth_bandwidth = cmd->state.bandwidth.depth_cpp_per_sample;
++      if (cmd->vk.dynamic_graphics_state.ds.depth.write_enable)
++         bw += depth_bandwidth;
++      if (cmd->vk.dynamic_graphics_state.ds.depth.test_enable)
++         bw += depth_bandwidth;
++      const uint32_t stencil_bandwidth =
++         cmd->state.bandwidth.stencil_cpp_per_sample;
++      if (cmd->vk.dynamic_graphics_state.ds.stencil.test_enable)
++         bw += stencil_bandwidth * 2;
++      cmd->state.cached_drawcall_bw = bw;
++      cmd->state.cached_drawcall_bw_valid = true;
++   }
++
+    /* Fill draw stats for autotuner */
+    rp->drawcall_count++;
++   rp->drawcall_bandwidth_per_sample_sum += cmd->state.cached_drawcall_bw;
+ 
+-   rp->drawcall_bandwidth_per_sample_sum +=
+-      cmd->state.bandwidth.color_bandwidth_per_sample;
+-
+-   /* add depth memory bandwidth cost */
+-   const uint32_t depth_bandwidth = cmd->state.bandwidth.depth_cpp_per_sample;
+-   if (cmd->vk.dynamic_graphics_state.ds.depth.write_enable)
+-      rp->drawcall_bandwidth_per_sample_sum += depth_bandwidth;
+-   if (cmd->vk.dynamic_graphics_state.ds.depth.test_enable)
+-      rp->drawcall_bandwidth_per_sample_sum += depth_bandwidth;
+-
+-   /* add stencil memory bandwidth cost */
+-   const uint32_t stencil_bandwidth =
+-      cmd->state.bandwidth.stencil_cpp_per_sample;
+-   if (cmd->vk.dynamic_graphics_state.ds.stencil.test_enable)
+-      rp->drawcall_bandwidth_per_sample_sum += stencil_bandwidth * 2;
+-
+-   if (cmd->state.dirty & TU_CMD_DIRTY_FS)
++   if (dirty & TU_CMD_DIRTY_FS)
+       tu_flush_dynamic_input_attachments<CHIP>(cmd);
+ 
+    tu_emit_cache_flush_renderpass<CHIP>(cmd);
+ 
+    if (dyn_dirty || (cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+-      if ((dyn_dirty && (BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
+-                                     MESA_VK_DYNAMIC_IA_PRIMITIVE_RESTART_ENABLE) ||
+-                         BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
+-                                     MESA_VK_DYNAMIC_RS_PROVOKING_VERTEX))) ||
+-          (cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+-         bool primitive_restart_enabled =
+-            cmd->vk.dynamic_graphics_state.ia.primitive_restart_enable;
+-
+-         bool primitive_restart = primitive_restart_enabled && indexed;
+-         bool provoking_vtx_last =
+-            cmd->vk.dynamic_graphics_state.rs.provoking_vertex ==
+-            VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
+-
+-         uint32_t primitive_cntl_0 =
+-            PC_CNTL(CHIP, .primitive_restart = primitive_restart,
+-                    .provoking_vtx_last = provoking_vtx_last)
+-               .value;
+-         tu_cs_emit_regs(cs, PC_CNTL(CHIP, .dword = primitive_cntl_0));
+-         if (CHIP >= A7XX) {
+-            tu_cs_emit_regs(cs, VPC_PC_CNTL(CHIP, .dword = primitive_cntl_0));
++      const bool emit_pc_cntl =
++         (dyn_dirty && (BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
++                                    MESA_VK_DYNAMIC_IA_PRIMITIVE_RESTART_ENABLE) ||
++                        BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
++                                    MESA_VK_DYNAMIC_RS_PROVOKING_VERTEX))) ||
++         (cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE);
++      const bool emit_restart_idx =
++         (dyn_dirty && BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
++                                   MESA_VK_DYNAMIC_IA_PRIMITIVE_RESTART_INDEX)) ||
++         (cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE);
++
++      if (emit_pc_cntl || emit_restart_idx) {
++         const uint32_t dwords =
++            (emit_pc_cntl ? (CHIP >= A7XX ? 4u : 2u) : 0u) +
++            (emit_restart_idx ? 2u : 0u);
++         tu_cs_reserve(cs, dwords);
++         uint32_t *cur = tu_cs_emit_begin(cs);
++
++         if (emit_pc_cntl) {
++            bool primitive_restart =
++               cmd->vk.dynamic_graphics_state.ia.primitive_restart_enable && indexed;
++            bool provoking_vtx_last =
++               cmd->vk.dynamic_graphics_state.rs.provoking_vertex ==
++               VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
++
++            uint32_t primitive_cntl_0 =
++               PC_CNTL(CHIP, .primitive_restart = primitive_restart,
++                       .provoking_vtx_last = provoking_vtx_last)
++                  .value;
++            const struct tu_reg_value pc_reg = PC_CNTL(CHIP, .dword = primitive_cntl_0);
++            tu_cs_emit_dword(&cur, pm4_pkt4_hdr(pc_reg.reg, 1));
++            tu_cs_emit_dword(&cur, pc_reg.value);
++            if (CHIP >= A7XX) {
++               const struct tu_reg_value vpc_reg = VPC_PC_CNTL(CHIP, .dword = primitive_cntl_0);
++               tu_cs_emit_dword(&cur, pm4_pkt4_hdr(vpc_reg.reg, 1));
++               tu_cs_emit_dword(&cur, vpc_reg.value);
++            }
++         }
++
++         if (emit_restart_idx) {
++            const struct tu_reg_value rst_reg = PC_RESTART_INDEX(CHIP,
++               cmd->vk.dynamic_graphics_state.ia.primitive_restart_index);
++            tu_cs_emit_dword(&cur, pm4_pkt4_hdr(rst_reg.reg, 1));
++            tu_cs_emit_dword(&cur, rst_reg.value);
+          }
+-      }
+ 
+-      if ((dyn_dirty && BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
+-                                    MESA_VK_DYNAMIC_IA_PRIMITIVE_RESTART_INDEX)) ||
+-          (cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+-         tu_cs_emit_regs(cs, PC_RESTART_INDEX(CHIP,
+-            cmd->vk.dynamic_graphics_state.ia.primitive_restart_index));
++         tu_cs_emit_end(cs, cur);
+       }
+    }
+ 
+@@ -9667,7 +9852,6 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+    }
+ 
+    /* Early exit if there is nothing to emit, saves CPU cycles */
+-   uint32_t dirty = cmd->state.dirty;
+    if (!dynamic_draw_state_dirty && !(dirty & ~TU_CMD_DIRTY_COMPUTE_DESC_SETS))
+       return VK_SUCCESS;
+ 
+@@ -10158,17 +10342,25 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+       return;
+    }
+ 
+-   if (!indirect) {
+-      tu_cs_emit_regs(&cs,
+-                      A6XX_VFD_INDEX_OFFSET(vertex_offset),
+-                      A6XX_VFD_INSTANCE_START_OFFSET(first_instance));
+-   }
+-
+-   if (emit_indirect_ubo_state) {
+-      /* Preserve VS state invalidation from tu6_emit_empty_vs_params() so
+-       * prior CP_LOAD_STATE6_GEOM constant loads cannot override DST_OFF.
+-       */
+-      tu_cs_emit_regs(&cs, SP_UPDATE_CNTL(CHIP, .vs_state = true));
++   if (!indirect || emit_indirect_ubo_state) {
++      tu_cs_reserve(&cs, (!indirect ? 3u : 0u) + (emit_indirect_ubo_state ? 2u : 0u));
++      uint32_t *cur = tu_cs_emit_begin(&cs);
++      if (!indirect) {
++         const struct tu_reg_value r0 = A6XX_VFD_INDEX_OFFSET(vertex_offset);
++         const struct tu_reg_value r1 = A6XX_VFD_INSTANCE_START_OFFSET(first_instance);
++         tu_cs_emit_dword(&cur, pm4_pkt4_hdr(r0.reg, 2));
++         tu_cs_emit_dword(&cur, r0.value);
++         tu_cs_emit_dword(&cur, r1.value);
++      }
++      if (emit_indirect_ubo_state) {
++         /* Preserve VS state invalidation from tu6_emit_empty_vs_params() so
++          * prior CP_LOAD_STATE6_GEOM constant loads cannot override DST_OFF.
++          */
++         const struct tu_reg_value upd = SP_UPDATE_CNTL(CHIP, .vs_state = true);
++         tu_cs_emit_dword(&cur, pm4_pkt4_hdr(upd.reg, 1));
++         tu_cs_emit_dword(&cur, upd.value);
++      }
++      tu_cs_emit_end(&cs, cur);
+    }
+ 
+    /* It is implemented as INDIRECT load even on a750+ because with UBO
+@@ -10425,7 +10617,30 @@ tu_CmdDrawIndexed(VkCommandBuffer commandBuffer,
+       return;
+    }
+ 
+-   tu6_emit_vs_params<CHIP>(cmd, NULL, 0, vertexOffset, firstInstance);
++   bool inline_vfd = false;
++   if (likely(vs_params_offset(cmd) == 0 && !cmd->state.sw_multiview)) {
++      if (unlikely(cmd->state.vs_params.size != 0)) {
++         cmd->state.vs_params = (struct tu_draw_state) {};
++         cmd->state.dirty |= TU_CMD_DIRTY_VS_PARAMS;
++      } else {
++         cmd->state.dirty &= ~TU_CMD_DIRTY_VS_PARAMS;
++      }
++      inline_vfd = (cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE) ||
++                   cmd->state.last_vs_params.empty ||
++                   cmd->state.last_vs_params.has_offset ||
++                   cmd->state.last_vs_params.indirect ||
++                   cmd->state.last_vs_params.sw_multiview ||
++                   cmd->state.last_vs_params.vertex_offset != (uint32_t) vertexOffset ||
++                   cmd->state.last_vs_params.first_instance != firstInstance;
++      cmd->state.last_vs_params.vertex_offset = (uint32_t) vertexOffset;
++      cmd->state.last_vs_params.first_instance = firstInstance;
++      cmd->state.last_vs_params.sw_multiview = false;
++      cmd->state.last_vs_params.indirect = false;
++      cmd->state.last_vs_params.empty = false;
++      cmd->state.last_vs_params.has_offset = false;
++   } else {
++      tu6_emit_vs_params<CHIP>(cmd, NULL, 0, vertexOffset, firstInstance);
++   }
+ 
+    tu6_draw_common<CHIP>(cmd, cs, true, indexCount);
+ 
+@@ -10433,8 +10648,14 @@ tu_CmdDrawIndexed(VkCommandBuffer commandBuffer,
+       const uint32_t initiator = tu_draw_initiator(cmd, DI_SRC_SEL_DMA);
+       const uint64_t index_va = cmd->state.index_va;
+       const uint32_t max_index_count = cmd->state.max_index_count;
+-      tu_cs_reserve(cs, 8);
++      tu_cs_reserve(cs, inline_vfd ? 11 : 8);
+       uint32_t *cur = tu_cs_emit_begin(cs);
++      if (inline_vfd) {
++         cur[0] = pm4_pkt4_hdr(REG_A6XX_VFD_INDEX_OFFSET, 2);
++         cur[1] = (uint32_t) vertexOffset;
++         cur[2] = firstInstance;
++         cur += 3;
++      }
+       cur[0] = pm4_pkt7_hdr(CP_DRAW_INDX_OFFSET, 7);
+       cur[1] = initiator;
+       cur[2] = instanceCount;
+@@ -11861,7 +12082,8 @@ tu_CmdEndRenderPass2(VkCommandBuffer commandBuffer,
+    TU_CALLX(cmd_buffer->device, tu_emit_custom_resolve_end)(cmd_buffer);
+ 
+    tu_cs_end(&cmd_buffer->draw_cs);
+-   tu_cs_end(&cmd_buffer->draw_epilogue_cs);
++   if (unlikely(!tu_cs_is_empty(&cmd_buffer->draw_epilogue_cs)))
++      tu_cs_end(&cmd_buffer->draw_epilogue_cs);
+    tu_ubwc_sync(cmd_buffer);
+    TU_CALLX(cmd_buffer->device, tu_cmd_render)(cmd_buffer, fdm_offsets);
+    tu_ubwc_end_attachments(cmd_buffer);
+@@ -11911,7 +12133,8 @@ tu_CmdEndRendering2EXT(VkCommandBuffer commandBuffer,
+ 
+    if (!cmd_buffer->state.suspending) {
+       tu_cs_end(&cmd_buffer->draw_cs);
+-      tu_cs_end(&cmd_buffer->draw_epilogue_cs);
++      if (unlikely(!tu_cs_is_empty(&cmd_buffer->draw_epilogue_cs)))
++         tu_cs_end(&cmd_buffer->draw_epilogue_cs);
+ 
+       if (cmd_buffer->state.suspend_resume == SR_IN_PRE_CHAIN) {
+          tu_save_pre_chain(cmd_buffer);
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 353ee78..8b43c49 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -517,6 +517,8 @@ struct tu_cmd_state
+    struct vk_sample_locations_state sl;
+ 
+    struct tu_bandwidth bandwidth;
++   uint32_t cached_drawcall_bw;
++   bool cached_drawcall_bw_valid;
+ 
+    /* Vertex buffers
+     * the states for these can be updated partially, so we need to save these
+diff --git a/src/freedreno/vulkan/tu_cs.cc b/src/freedreno/vulkan/tu_cs.cc
+index e087c38..cf39aea 100644
+--- a/src/freedreno/vulkan/tu_cs.cc
++++ b/src/freedreno/vulkan/tu_cs.cc
+@@ -381,7 +381,7 @@ tu_cs_set_writeable(struct tu_cs *cs, bool writeable)
+    }
+ }
+ 
+-static VkResult __attribute__((cold, noinline))
++VkResult __attribute__((cold, noinline))
+ tu_cs_reserve_space_slow(struct tu_cs *cs, uint32_t reserved_size,
+                          bool force_new_bo = false);
+ 
+@@ -462,55 +462,7 @@ tu_cs_begin_sub_stream_aligned(struct tu_cs *cs, uint32_t count,
+  * \a cs must be in TU_CS_MODE_SUB_STREAM mode.
+  *
+  */
+-VkResult
+-tu_cs_alloc(struct tu_cs *cs,
+-            uint32_t count,
+-            uint32_t size,
+-            struct tu_cs_memory *memory)
+-{
+-   assert(cs->mode == TU_CS_MODE_SUB_STREAM);
+-   assert(size && size <= 1024);
+-
+-   if (unlikely(!count)) {
+-      /* If you allocated no memory, you'd better not use the iova for anything
+-       * (but it's left aligned for sanity).
+-       */
+-      memory->map = NULL;
+-      memory->iova = 0xdead0000;
+-      memory->writeable = false;
+-      return VK_SUCCESS;
+-   }
+-
+-   /* TODO: smarter way to deal with alignment? */
+-
+-   const uint32_t total = count * size;
+-   const uint32_t needed = total + (size - 1);
+-   if (unlikely(cs->status != VK_SUCCESS || tu_cs_get_space(cs) < needed)) {
+-      VkResult result = tu_cs_reserve_space_slow(cs, needed);
+-      if (unlikely(result != VK_SUCCESS))
+-         return result;
+-   }
+-
+-   struct tu_bo *bo = cs->cur_bo;
+-   uint32_t *bo_map = cs->cur_bo_map;
+-   const uint32_t raw_off = static_cast<uint32_t>(cs->start - bo_map);
+-   size_t offset;
+-   if (size == 1) {
+-      offset = raw_off;
+-   } else if (likely((size & (size - 1)) == 0)) {
+-      offset = (raw_off + (size - 1)) & ~static_cast<size_t>(size - 1);
+-   } else {
+-      offset = ALIGN_NPOT(raw_off, size);
+-   }
+-
+-   memory->map = bo_map + offset;
+-   memory->iova = bo->iova + offset * sizeof(uint32_t);
+-   memory->writeable = cs->writeable;
+ 
+-   cs->start = cs->cur = cs->reserved_end = bo_map + offset + total;
+-
+-   return VK_SUCCESS;
+-}
+ 
+ /**
+  * End command packet emission to a sub-stream.  \a sub_cs becomes invalid
+@@ -552,7 +504,7 @@ tu_cs_end_sub_stream(struct tu_cs *cs, struct tu_cs *sub_cs)
+ /**
+  * Slow path for tu_cs_reserve_space: BO growth, entry growth, or error state.
+  */
+-static VkResult __attribute__((cold, noinline))
++VkResult __attribute__((cold, noinline))
+ tu_cs_reserve_space_slow(struct tu_cs *cs, uint32_t reserved_size,
+                          bool force_new_bo)
+ {
+@@ -643,6 +595,25 @@ tu_cs_reserve_space(struct tu_cs *cs, uint32_t reserved_size)
+    return tu_cs_reserve_space_slow(cs, reserved_size);
+ }
+ 
++void __attribute__((cold, noinline))
++tu_cs_reserve_cold(struct tu_cs *cs, uint32_t reserved_size)
++{
++   if (unlikely(cs->status != VK_SUCCESS)) {
++      tu_cs_fail(cs, cs->status);
++      return;
++   }
++
++   if (cs->mode != TU_CS_MODE_GROW) {
++      assert(tu_cs_get_space(cs) >= reserved_size);
++      assert(cs->reserved_end == cs->end);
++      return;
++   }
++
++   VkResult result = tu_cs_reserve_space_slow(cs, reserved_size);
++   if (unlikely(result != VK_SUCCESS))
++      tu_cs_fail(cs, result);
++}
++
+ /* A reset keeps the last and largest BO, and next_bo_size only ever grows, so
+  * one huge recording (a level load) would pin its BO for the life of the
+  * command buffer. Give a BO of 256 KiB or more back once 16 recordings in a
+diff --git a/src/freedreno/vulkan/tu_cs.h b/src/freedreno/vulkan/tu_cs.h
+index 4dfc3ec..58143f7 100644
+--- a/src/freedreno/vulkan/tu_cs.h
++++ b/src/freedreno/vulkan/tu_cs.h
+@@ -299,11 +299,53 @@ tu_cs_begin_sub_stream(struct tu_cs *cs, uint32_t size, struct tu_cs *sub_cs)
+ }
+ 
+ 
+-VkResult
++VkResult __attribute__((cold, noinline))
++tu_cs_reserve_space_slow(struct tu_cs *cs, uint32_t reserved_size,
++                         bool force_new_bo);
++
++static inline VkResult
+ tu_cs_alloc(struct tu_cs *cs,
+             uint32_t count,
+             uint32_t size,
+-            struct tu_cs_memory *memory);
++            struct tu_cs_memory *memory)
++{
++   assert(cs->mode == TU_CS_MODE_SUB_STREAM);
++   assert(size && size <= 1024);
++
++   if (unlikely(!count)) {
++      memory->map = NULL;
++      memory->iova = 0xdead0000;
++      memory->writeable = false;
++      return VK_SUCCESS;
++   }
++
++   const uint32_t total = count * size;
++   const uint32_t needed = total + (size - 1);
++   if (unlikely(cs->status != VK_SUCCESS || static_cast<uint32_t>(cs->end - cs->cur) < needed)) {
++      VkResult result = tu_cs_reserve_space_slow(cs, needed, false);
++      if (unlikely(result != VK_SUCCESS))
++         return result;
++   }
++
++   struct tu_bo *bo = cs->cur_bo;
++   uint32_t *bo_map = cs->cur_bo_map;
++   const uint32_t raw_off = static_cast<uint32_t>(cs->start - bo_map);
++   size_t offset;
++   if (size == 1) {
++      offset = raw_off;
++   } else if (likely((size & (size - 1)) == 0)) {
++      offset = (raw_off + (size - 1)) & ~static_cast<size_t>(size - 1);
++   } else {
++      offset = ALIGN_NPOT(raw_off, size);
++   }
++
++   memory->map = bo_map + offset;
++   memory->iova = bo->iova + offset * sizeof(uint32_t);
++   memory->writeable = cs->writeable;
++
++   cs->start = cs->cur = cs->reserved_end = bo_map + offset + total;
++   return VK_SUCCESS;
++}
+ 
+ struct tu_cs_entry
+ tu_cs_end_sub_stream(struct tu_cs *cs, struct tu_cs *sub_cs);
+@@ -324,6 +366,9 @@ tu_cs_end_draw_state(struct tu_cs *cs, struct tu_cs *sub_cs)
+ VkResult
+ tu_cs_reserve_space(struct tu_cs *cs, uint32_t reserved_size);
+ 
++void __attribute__((cold, noinline))
++tu_cs_reserve_cold(struct tu_cs *cs, uint32_t reserved_size);
++
+ /* Write sink for OOM state: tu_cs_emit writes here harmlessly instead of
+  * needing a per-dword status branch that would prevent vectorization.
+  * Sized to the PM4 maximum (14-bit count field + header = 16384 dwords) so
+@@ -355,10 +400,13 @@ tu_cs_draw_state(struct tu_cs *sub_cs, struct tu_cs *cs, uint32_t size)
+       tu_cs_fail(cs, result);
+       return (struct tu_draw_state) {};
+    }
+-   tu_cs_init_external(cs, sub_cs->device, memory.map, memory.map + size,
+-                       memory.iova, memory.writeable);
+-   tu_cs_begin(cs);
+-   tu_cs_reserve_space(cs, size);
++   memset(cs, 0, sizeof(*cs));
++   cs->device = sub_cs->device;
++   cs->mode = TU_CS_MODE_EXTERNAL;
++   cs->start = cs->cur = memory.map;
++   cs->reserved_end = cs->end = memory.map + size;
++   cs->external_iova = memory.iova;
++   cs->writeable = sub_cs->writeable;
+ 
+    return (struct tu_draw_state) {
+       .iova = memory.iova,
+@@ -538,24 +586,21 @@ tu_cs_begin_sub_stream_remaining(struct tu_cs *cs, struct tu_cs *sub_cs)
+ static ALWAYS_INLINE void
+ tu_cs_reserve(struct tu_cs *cs, uint32_t reserved_size)
+ {
+-   if (unlikely(cs->status != VK_SUCCESS)) {
+-      tu_cs_fail(cs, cs->status);
+-      return;
+-   }
+-
+-   if (cs->mode != TU_CS_MODE_GROW) {
+-      assert(tu_cs_get_space(cs) >= reserved_size);
+-      assert(cs->reserved_end == cs->end);
+-      return;
+-   }
++   if (likely(cs->status == VK_SUCCESS)) {
++      if (cs->mode != TU_CS_MODE_GROW) {
++         assert(tu_cs_get_space(cs) >= reserved_size);
++         assert(cs->reserved_end == cs->end);
++         return;
++      }
+ 
+-   if (likely(tu_cs_get_space(cs) >= reserved_size &&
+-              cs->entry_count < cs->entry_capacity)) {
+-      cs->reserved_end = cs->cur + reserved_size;
+-      return;
++      if (likely(tu_cs_get_space(cs) >= reserved_size &&
++                 cs->entry_count < cs->entry_capacity)) {
++         cs->reserved_end = cs->cur + reserved_size;
++         return;
++      }
+    }
+ 
+-   tu_cs_reserve_space(cs, reserved_size);
++   tu_cs_reserve_cold(cs, reserved_size);
+ }
+ 
+ static inline VkResult
+diff --git a/src/freedreno/vulkan/tu_descriptor_set.cc b/src/freedreno/vulkan/tu_descriptor_set.cc
+index c09f5ee..812df56 100644
+--- a/src/freedreno/vulkan/tu_descriptor_set.cc
++++ b/src/freedreno/vulkan/tu_descriptor_set.cc
+@@ -1130,7 +1130,7 @@ buffer_info_to_address(const VkDescriptorBufferInfo *buffer_info)
+ }
+ 
+ template <chip CHIP>
+-static void
++static ALWAYS_INLINE void
+ write_buffer_descriptor_addr(const struct tu_device *device,
+                              uint32_t *dst,
+                              const VkDescriptorAddressInfoEXT *buffer_info)
+@@ -1185,7 +1185,7 @@ write_buffer_descriptor_addr(const struct tu_device *device,
+ }
+ 
+ template <chip CHIP>
+-static void
++static ALWAYS_INLINE void
+ write_buffer_descriptor(const struct tu_device *device,
+                         uint32_t *dst,
+                         const VkDescriptorBufferInfo *buffer_info)
+@@ -1212,7 +1212,7 @@ write_ubo_descriptor_addr(uint32_t *dst,
+    memset(dst + 2, 0, (FDL6_TEX_CONST_DWORDS - 2) * sizeof(uint32_t));
+ }
+ 
+-static inline void
++static ALWAYS_INLINE void
+ write_ubo_descriptor(uint32_t *dst, const VkDescriptorBufferInfo *buffer_info)
+ {
+    VK_FROM_HANDLE(tu_buffer, buffer, buffer_info->buffer);
+@@ -1243,7 +1243,7 @@ write_image_descriptor(uint32_t *dst,
+ 
+    VK_FROM_HANDLE(tu_image_view, iview, image_info->imageView);
+ 
+-   if (iview->image->ubwc_demotable) {
++   if (unlikely(iview->ubwc_demotable)) {
+       if (iview->foreign || descriptor_type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+          tu_image_demote(iview->image);
+       if (iview->raw && tu_image_is_demoted(iview->image))
+@@ -1305,7 +1305,7 @@ write_combined_image_sampler_descriptor(uint32_t *dst,
+    }
+ }
+ 
+-static void
++static ALWAYS_INLINE void
+ write_sampler_descriptor(uint32_t *dst, VkSampler _sampler)
+ {
+    VK_FROM_HANDLE(tu_sampler, sampler, _sampler);
+@@ -1410,7 +1410,7 @@ tu_GetDescriptorEXT(
+ TU_GENX(tu_GetDescriptorEXT);
+ 
+ template <chip CHIP>
+-void
++[[gnu::hot]] void
+ tu_update_descriptor_sets(const struct tu_device *device,
+                           VkDescriptorSet dstSetOverride,
+                           uint32_t descriptorWriteCount,
+@@ -1461,7 +1461,7 @@ tu_update_descriptor_sets(const struct tu_device *device,
+             for (j = 0; j < count; ++j, ++iinfo, ptr += stride) {
+                if (likely(iinfo->imageView != VK_NULL_HANDLE)) {
+                   VK_FROM_HANDLE(tu_image_view, iview, iinfo->imageView);
+-                  if (unlikely(iview->image->ubwc_demotable)) {
++                  if (unlikely(iview->ubwc_demotable)) {
+                      if (iview->foreign)
+                         tu_image_demote(iview->image);
+                      if (iview->raw && tu_image_is_demoted(iview->image))
+@@ -1521,7 +1521,7 @@ tu_update_descriptor_sets(const struct tu_device *device,
+          for (j = 0; j < count; ++j, ++iinfo, ptr += stride) {
+             if (likely(iinfo->imageView != VK_NULL_HANDLE)) {
+                VK_FROM_HANDLE(tu_image_view, iview, iinfo->imageView);
+-               if (unlikely(iview->image->ubwc_demotable)) {
++               if (unlikely(iview->ubwc_demotable)) {
+                   if (iview->foreign)
+                      tu_image_demote(iview->image);
+                   if (iview->raw && tu_image_is_demoted(iview->image))
+@@ -1541,7 +1541,7 @@ tu_update_descriptor_sets(const struct tu_device *device,
+          for (j = 0; j < count; ++j, ++iinfo, ptr += stride) {
+             if (likely(iinfo->imageView != VK_NULL_HANDLE)) {
+                VK_FROM_HANDLE(tu_image_view, iview, iinfo->imageView);
+-               if (unlikely(iview->image->ubwc_demotable)) {
++               if (unlikely(iview->ubwc_demotable)) {
+                   tu_image_demote(iview->image);
+                   if (iview->raw && tu_image_is_demoted(iview->image))
+                      iview = iview->raw;
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index 353ca69..208238a 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -523,6 +523,9 @@ struct tu_device
+    /* Process-unique monotonic ID for thread-local tiling config cache keying. */
+    uint64_t tiling_cache_gen_id;
+ 
++   /* Set monotonically to 1 once any ubwc_demotable image is created. */
++   uint32_t has_ubwc_demotable_images;
++
+    struct fd_rd_output rd_output;
+ 
+    /* This is an internal queue for mapping/unmapping non-sparse BOs */
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index ee655eb..5fb7098 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -827,6 +827,7 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+           * always.
+           */
+          if (image->ubwc_demotable) {
++            __atomic_store_n(&device->has_ubwc_demotable_images, 1u, __ATOMIC_RELEASE);
+             image->ubwc_key = tu_image_ubwc_key(pCreateInfo);
+          } else if (pCreateInfo->format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM) {
+             if (ubwc_enabled) {
+@@ -1824,8 +1825,10 @@ tu_CreateImageView(VkDevice _device,
+       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
+    tu_image_view_init(device, view, pCreateInfo);
++   view->ubwc_demotable = image->ubwc_demotable;
+    if (view->view.ubwc_enabled && image->ubwc_demotable) {
+       tu_image_view_init_ubwc(device, view + 1, pCreateInfo, true);
++      (view + 1)->ubwc_demotable = true;
+       view->raw = view + 1;
+    }
+ 
+diff --git a/src/freedreno/vulkan/tu_image.h b/src/freedreno/vulkan/tu_image.h
+index 581f812..e985d00 100644
+--- a/src/freedreno/vulkan/tu_image.h
++++ b/src/freedreno/vulkan/tu_image.h
+@@ -112,7 +112,7 @@ struct tu_image_view
+     * the CCU, which ignores swaps in tiled images, writes it in the wrong
+     * order. The other views have a second one without UBWC.
+     */
+-   bool foreign, swapped;
++   bool foreign, swapped, ubwc_demotable;
+    struct tu_image_view *raw;
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(tu_image_view, vk.base, VkImageView,
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index ae509df..0fdca97 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -1667,7 +1667,7 @@ tu6_calculate_lrz_state(struct tu_cmd_buffer *cmd,
+ }
+ 
+ template <chip CHIP>
+-void
++[[gnu::hot]] void
+ tu6_emit_lrz(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+ {
+    const uint32_t a = cmd->state.subpass->depth_stencil_attachment.attachment;
+diff --git a/src/freedreno/vulkan/tu_lrz.h b/src/freedreno/vulkan/tu_lrz.h
+index 4876234..cbfbadd 100644
+--- a/src/freedreno/vulkan/tu_lrz.h
++++ b/src/freedreno/vulkan/tu_lrz.h
+@@ -56,7 +56,7 @@ struct tu_lrz_state
+ struct tu_render_pass_state;
+ 
+ template <chip CHIP>
+-void
++[[gnu::hot]] void
+ tu6_emit_lrz(struct tu_cmd_buffer *cmd, struct tu_cs *cs);
+ 
+ template <chip CHIP>
+diff --git a/src/freedreno/vulkan/tu_pass.cc b/src/freedreno/vulkan/tu_pass.cc
+index 8339c8e..448f7a2 100644
+--- a/src/freedreno/vulkan/tu_pass.cc
++++ b/src/freedreno/vulkan/tu_pass.cc
+@@ -810,17 +810,28 @@ tu_render_pass_gmem_config(struct tu_render_pass *pass,
+       return;
+ 
+    bool custom_resolve_depth_stencil = false;
+-   for (uint32_t i = 0; i < pass->subpass_count; i++) {
+-      const struct tu_subpass *subpass = &pass->subpasses[i];
+-      if (subpass->custom_resolve && subpass->depth_stencil_attachment.attachment != VK_ATTACHMENT_UNUSED &&
+-          (subpass->depth_used || subpass->stencil_used)) {
+-         custom_resolve_depth_stencil = true;
+-         break;
++   if (unlikely(pass->subpass_count > 1)) {
++      for (uint32_t i = 0; i < pass->subpass_count; i++) {
++         const struct tu_subpass *subpass = &pass->subpasses[i];
++         if (subpass->custom_resolve && subpass->depth_stencil_attachment.attachment != VK_ATTACHMENT_UNUSED &&
++             (subpass->depth_used || subpass->stencil_used)) {
++            custom_resolve_depth_stencil = true;
++            break;
++         }
+       }
+    }
+ 
+-   STACK_ARRAY(struct tu_gmem_alloc, gmem_alloc, 2 * pass->attachment_count);
+-   STACK_ARRAY(struct tu_gmem_alloc *, att_gmem_alloc, 2 * pass->attachment_count);
++   struct tu_gmem_alloc stack_gmem_alloc[8];
++   struct tu_gmem_alloc *stack_att_gmem_alloc[8];
++   const bool use_stack_alloc = pass->attachment_count <= 4;
++   STACK_ARRAY(struct tu_gmem_alloc, heap_gmem_alloc,
++               use_stack_alloc ? 0 : 2 * pass->attachment_count);
++   STACK_ARRAY(struct tu_gmem_alloc *, heap_att_gmem_alloc,
++               use_stack_alloc ? 0 : 2 * pass->attachment_count);
++   struct tu_gmem_alloc *gmem_alloc =
++      use_stack_alloc ? stack_gmem_alloc : heap_gmem_alloc;
++   struct tu_gmem_alloc **att_gmem_alloc =
++      use_stack_alloc ? stack_att_gmem_alloc : heap_att_gmem_alloc;
+ 
+    /* log2(gmem_align/(tile_align_w*tile_align_h)) */
+    uint32_t block_align_shift = 3;
+@@ -949,11 +960,11 @@ tu_render_pass_gmem_config(struct tu_render_pass *pass,
+       }
+    }
+ out:
+-   STACK_ARRAY_FINISH(gmem_alloc);
+-   STACK_ARRAY_FINISH(att_gmem_alloc);
++   STACK_ARRAY_FINISH(heap_gmem_alloc);
++   STACK_ARRAY_FINISH(heap_att_gmem_alloc);
+ }
+ 
+-static void
++static ALWAYS_INLINE void
+ tu_render_pass_bandwidth_config(struct tu_render_pass *pass)
+ {
+    pass->gmem_bandwidth_per_pixel = 0;
+@@ -982,7 +993,7 @@ tu_render_pass_bandwidth_config(struct tu_render_pass *pass)
+    }
+ }
+ 
+-static void
++static ALWAYS_INLINE void
+ attachment_set_ops(struct tu_device *device,
+                    struct tu_render_pass_attachment *att,
+                    VkAttachmentLoadOp load_op,
+@@ -1480,7 +1491,45 @@ tu_DestroyRenderPass(VkDevice _device,
+    vk_object_free(&device->vk, pAllocator, pass);
+ }
+ 
+-static void
++static ALWAYS_INLINE uint32_t
++tu_fast_format_blocksize_and_srgb(VkFormat fmt, bool *is_srgb)
++{
++   *is_srgb = false;
++   switch (fmt) {
++   case VK_FORMAT_R8G8B8A8_SRGB:
++   case VK_FORMAT_B8G8R8A8_SRGB:
++      *is_srgb = true;
++      return 4;
++   case VK_FORMAT_R8G8B8A8_UNORM:
++   case VK_FORMAT_B8G8R8A8_UNORM:
++   case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
++   case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
++   case VK_FORMAT_R32_SFLOAT:
++   case VK_FORMAT_R16G16_SFLOAT:
++   case VK_FORMAT_X8_D24_UNORM_PACK32:
++   case VK_FORMAT_D24_UNORM_S8_UINT:
++   case VK_FORMAT_D32_SFLOAT:
++      return 4;
++   case VK_FORMAT_R8_UNORM:
++   case VK_FORMAT_S8_UINT:
++      return 1;
++   case VK_FORMAT_R8G8_UNORM:
++   case VK_FORMAT_R16_SFLOAT:
++   case VK_FORMAT_D16_UNORM:
++      return 2;
++   case VK_FORMAT_R16G16B16A16_SFLOAT:
++   case VK_FORMAT_R32G32_SFLOAT:
++   case VK_FORMAT_D32_SFLOAT_S8_UINT:
++      return 8;
++   case VK_FORMAT_R32G32B32A32_SFLOAT:
++      return 16;
++   default:
++      *is_srgb = vk_format_is_srgb(fmt);
++      return vk_format_get_blocksize(fmt);
++   }
++}
++
++static ALWAYS_INLINE bool
+ tu_setup_dynamic_attachment(struct tu_render_pass_attachment *att,
+                             struct tu_image_view *view,
+                             VkSampleCountFlagBits samples)
+@@ -1489,16 +1538,20 @@ tu_setup_dynamic_attachment(struct tu_render_pass_attachment *att,
+    att->format = view->vk.format;
+    att->samples = samples;
+ 
++   bool is_srgb = false;
+    /* for d32s8, cpp is for the depth image, and
+     * att->samples will be used as the cpp for the stencil image
+     */
+-   if (att->format == VK_FORMAT_D32_SFLOAT_S8_UINT)
++   if (att->format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
+       att->cpp = 4 * att->samples;
+-   else
+-      att->cpp = vk_format_get_blocksize(att->format) * att->samples;
++   } else {
++      uint32_t blocksize = tu_fast_format_blocksize_and_srgb(att->format, &is_srgb);
++      att->cpp = blocksize * att->samples;
++   }
++   return is_srgb;
+ }
+ 
+-void
++[[gnu::hot]] void
+ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+                              const VkRenderingInfo *info)
+ {
+@@ -1507,8 +1560,10 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+    struct tu_subpass *subpass = &cmd_buffer->dynamic_subpasses[0];
+    struct tu_subpass *resolve_subpass = &cmd_buffer->dynamic_subpasses[1];
+    const VkMultisampledRenderToSingleSampledInfoEXT *msrtss =
+-      vk_find_struct_const(info->pNext,
+-                           MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_INFO_EXT);
++      unlikely(info->pNext != NULL)
++         ? vk_find_struct_const(info->pNext,
++                                MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_INFO_EXT)
++         : NULL;
+ 
+    *pass = {};
+    *subpass = {};
+@@ -1567,8 +1622,10 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+     * tu_render_pass_patch_input_gmem(). Initialize this for all possible
+     * attachments now so we don't have to update it later.
+     */
+-   for (unsigned i = 0; i < ARRAY_SIZE(cmd_buffer->dynamic_input_attachments);
+-        i++) {
++   const unsigned input_init_count =
++      MIN2(info->colorAttachmentCount + 1,
++           (unsigned)ARRAY_SIZE(cmd_buffer->dynamic_input_attachments));
++   for (unsigned i = 0; i < input_init_count; i++) {
+       subpass->input_attachments[i].patch_input_gmem = true;
+    }
+ 
+@@ -1591,7 +1648,7 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+       }
+ 
+       VK_FROM_HANDLE(tu_image_view, view, att_info->imageView);
+-      tu_setup_dynamic_attachment(att, view,
++      const bool att_is_srgb = tu_setup_dynamic_attachment(att, view,
+                                   static_cast<VkSampleCountFlagBits>(view->image->layout->nr_samples));
+       uint32_t att_idx = a++;
+       bool att_is_msrtss = false;
+@@ -1630,7 +1687,7 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+       subpass->color_attachments[i].attachment = att_idx;
+       subpass->input_attachments[i + TU_DYN_INPUT_ATT_OFFSET].attachment = att_idx;
+ 
+-      if (vk_format_is_srgb(view->vk.format))
++      if (att_is_srgb)
+          subpass->srgb_cntl |= 1 << i;
+ 
+       if (!att_is_msrtss) {
+@@ -1816,8 +1873,10 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+    pass->user_attachment_count = a;
+ 
+    const VkRenderingFragmentDensityMapAttachmentInfoEXT *fdm_info =
+-      vk_find_struct_const(info->pNext,
+-                           RENDERING_FRAGMENT_DENSITY_MAP_ATTACHMENT_INFO_EXT);
++      unlikely(info->pNext != NULL)
++         ? vk_find_struct_const(info->pNext,
++                                RENDERING_FRAGMENT_DENSITY_MAP_ATTACHMENT_INFO_EXT)
++         : NULL;
+    if (fdm_info && fdm_info->imageView != VK_NULL_HANDLE &&
+        !tu_render_pass_disable_fdm(device, pass)) {
+       VK_FROM_HANDLE(tu_image_view, view, fdm_info->imageView);
+@@ -1839,8 +1898,10 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+    }
+ 
+    const VkRenderingFragmentShadingRateAttachmentInfoKHR *fsr_info =
+-      vk_find_struct_const(info->pNext,
+-                           RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR);
++      unlikely(info->pNext != NULL)
++         ? vk_find_struct_const(info->pNext,
++                                RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR)
++         : NULL;
+    if (fsr_info && fsr_info->imageView != VK_NULL_HANDLE) {
+       VK_FROM_HANDLE(tu_image_view, view, fsr_info->imageView);
+ 
+@@ -1957,11 +2018,17 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+ 
+    pass->attachment_count = a;
+ 
+-   tu_render_pass_check_ib2_skip(pass);
+-   tu_render_pass_cond_config(device, pass);
++   if (likely(pass->subpass_count == 1 && !info->viewMask)) {
++      pass->allow_ib2_skipping = true;
++      pass->num_views = 0;
++   } else {
++      tu_render_pass_check_ib2_skip(pass);
++      tu_render_pass_calc_views(pass);
++   }
++   if (unlikely(!device->physical_device->info->props.has_generic_clear))
++      tu_render_pass_cond_config(device, pass);
+    tu_render_pass_gmem_config(pass, device->physical_device);
+    tu_render_pass_bandwidth_config(pass);
+-   tu_render_pass_calc_views(pass);
+ }
+ 
+ void
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index b6b700f..dbc0540 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -4537,15 +4537,17 @@ emit_draw_state(const struct vk_dynamic_graphics_state *dynamic_state,
+ }
+ 
+ template <chip CHIP>
+-uint32_t
++[[gnu::hot]] uint32_t
+ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
+ {
+    struct tu_cs cs;
+    uint32_t dirty_draw_states = 0;
++   const bool any_dyn_dirty = !BITSET_IS_EMPTY(cmd->vk.dynamic_graphics_state.dirty);
+ 
+ #define EMIT_STATE(name)                                                      \
+-   emit_draw_state(&cmd->vk.dynamic_graphics_state, tu_##name##_state,        \
+-                   ARRAY_SIZE(tu_##name##_state))
++   (any_dyn_dirty &&                                                          \
++    emit_draw_state(&cmd->vk.dynamic_graphics_state, tu_##name##_state,       \
++                    ARRAY_SIZE(tu_##name##_state)))
+ #define DRAW_STATE_COND(name, id, extra_cond, ...)                            \
+    if ((EMIT_STATE(name) || (extra_cond) ||                                   \
+         (cmd->state.stale_draw_states & (1u << id))) &&                       \
+@@ -4635,9 +4637,11 @@ tu_emit_draw_state(struct tu_cmd_buffer *cmd)
+       }
+    }
+    if (!cmd->state.pipeline_bandwidth &&
+-       (EMIT_STATE(bandwidth) || (cmd->state.dirty & TU_CMD_DIRTY_SUBPASS)))
++       (EMIT_STATE(bandwidth) || (cmd->state.dirty & TU_CMD_DIRTY_SUBPASS))) {
+       tu_calc_bandwidth(&cmd->state.bandwidth, &cmd->vk.dynamic_graphics_state.cb,
+                         &cmd->state.vk_rp);
++      cmd->state.cached_drawcall_bw_valid = false;
++   }
+ 
+    if (!cmd->state.pipeline_disable_fs &&
+        (EMIT_STATE(disable_fs) ||
+diff --git a/src/freedreno/vulkan/tu_pipeline.h b/src/freedreno/vulkan/tu_pipeline.h
+index 27ba425..6ad602c 100644
+--- a/src/freedreno/vulkan/tu_pipeline.h
++++ b/src/freedreno/vulkan/tu_pipeline.h
+@@ -324,7 +324,7 @@ VkOffset2D tu_fdm_per_bin_offset(VkExtent2D frag_area, VkRect2D bin,
+                                  VkOffset2D common_bin_offset);
+ 
+ template <chip CHIP>
+-uint32_t tu_emit_draw_state(struct tu_cmd_buffer *cmd);
++[[gnu::hot]] uint32_t tu_emit_draw_state(struct tu_cmd_buffer *cmd);
+ 
+ struct tu_pvtmem_config {
+    uint64_t iova;
+diff --git a/src/freedreno/vulkan/tu_queue.cc b/src/freedreno/vulkan/tu_queue.cc
+index 284842e..7cb9fa8 100644
+--- a/src/freedreno/vulkan/tu_queue.cc
++++ b/src/freedreno/vulkan/tu_queue.cc
+@@ -157,7 +157,7 @@ get_vis_stream_patchpoint_cs(struct tu_cmd_buffer *cmd,
+    return VK_SUCCESS;
+ }
+ 
+-static VkResult
++[[gnu::noinline]] static VkResult
+ resolve_vis_stream_patchpoints(struct tu_queue *queue,
+                                void *submit,
+                                struct util_dynarray *dump_cmds,
+@@ -530,11 +530,22 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
+    if (!has_dynamic)
+       mtx_lock(&device->submit_mutex);
+ 
+-   result = resolve_vis_stream_patchpoints(queue, submit, &dump_cmds,
+-                                           cmd_buffers, cmdbuf_count);
+-   if (result != VK_SUCCESS) {
+-      mtx_unlock(&device->submit_mutex);
+-      goto out;
++   {
++      bool has_vsc = false;
++      for (uint32_t i = 0; i < cmdbuf_count; i++) {
++         if (unlikely(cmd_buffers[i]->vsc_size != 0)) {
++            has_vsc = true;
++            break;
++         }
++      }
++      if (unlikely(has_vsc)) {
++         result = resolve_vis_stream_patchpoints(queue, submit, &dump_cmds,
++                                                 cmd_buffers, cmdbuf_count);
++         if (result != VK_SUCCESS) {
++            mtx_unlock(&device->submit_mutex);
++            goto out;
++         }
++      }
+    }
+ 
+    if (unlikely(has_simultaneous_vsc)) {

@@ -31,7 +31,6 @@ needs_exe_wrapper = true
 
 [built-in options]
 c_args = [
-  '-O3',
   '-fPIC',
   '-fno-plt',
   '-fno-semantic-interposition',
@@ -47,7 +46,6 @@ c_args = [
   '-DVK_USE_PLATFORM_ANDROID_KHR',
   @CPU_FLAGS@@PGO_C_ARGS@]
 cpp_args = [
-  '-O3',
   '-fPIC',
   '-fno-plt',
   '-fno-semantic-interposition',

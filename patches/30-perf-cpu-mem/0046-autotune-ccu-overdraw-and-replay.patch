@@ -1,0 +1,79 @@
+From: 𝕏0L0™ <217132185+davdxpx@users.noreply.github.com>
+Subject: [PATCH] tu: model CCU cache hits and multi-bin replay in autotune bandwidth
+SPDX-License-Identifier: GPL-3.0-only
+
+Account for CCU cache hits during repeated overdraw and keep total_draw_call_bandwidth scoped to the non-area fallback branch.
+
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index de42b5e..31d2284 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1211,21 +1211,31 @@ struct tu_autotune::rp_history {
+          uint64_t sysmem_bandwidth = static_cast<uint64_t>(pass->sysmem_bandwidth_per_pixel) * pass_pixel_count;
+          uint64_t gmem_bandwidth = static_cast<uint64_t>(pass->gmem_bandwidth_per_pixel) * pass_pixel_count;
+ 
++         const uint64_t draw_cnt = rp_state->drawcall_count;
+          uint64_t total_draw_call_bandwidth = 0;
+-         uint64_t mean_samples = mean_samples_passed.get();
+-         if (rp_state->drawcall_count && mean_samples > 0.0) {
+-            /* The total draw call bandwidth is estimated as the average samples (collected via tracking samples passed
+-             * within the CS) multiplied by the drawcall bandwidth per sample, divided by the amount of draw calls.
+-             *
+-             * This is a rough estimate of the bandwidth used by the draw calls in the renderpass for FB writes which
+-             * is used to determine whether to use SYSMEM or GMEM.
+-             */
+-            total_draw_call_bandwidth =
+-               (mean_samples * rp_state->drawcall_bandwidth_per_sample_sum) / rp_state->drawcall_count;
++         uint64_t sysmem_draw_call_bandwidth = 0;
++         const uint64_t mean_samples = mean_samples_passed.get();
++         if (draw_cnt && mean_samples > 0) {
++            const uint64_t avg_bw_per_sample = rp_state->drawcall_bandwidth_per_sample_sum / draw_cnt;
++
++            if (pass_pixel_count > 0) {
++               const uint64_t unique_samples = MIN2(mean_samples, static_cast<uint64_t>(pass_pixel_count));
++               const uint64_t overdraw_samples = mean_samples - unique_samples;
++               const uint64_t unique_bw = unique_samples * avg_bw_per_sample;
++               const uint64_t overdraw_bw = overdraw_samples * avg_bw_per_sample;
++               /* Repeated overdraw partially hits CCU; depth-only / low-BW passes stay mostly in depth CCU. */
++               const uint64_t overdraw_miss_bw =
++                  (avg_bw_per_sample <= 8u) ? (overdraw_bw / 4u) : (overdraw_bw / 2u);
++               sysmem_draw_call_bandwidth = unique_bw + overdraw_miss_bw;
++            } else {
++               total_draw_call_bandwidth =
++                  (mean_samples * rp_state->drawcall_bandwidth_per_sample_sum) / draw_cnt;
++               sysmem_draw_call_bandwidth = total_draw_call_bandwidth;
++            }
+          }
+ 
+-         /* Drawcalls access the memory in SYSMEM rendering (ignoring CCU). */
+-         sysmem_bandwidth += total_draw_call_bandwidth;
++         /* Drawcalls access memory in SYSMEM rendering, filtered by CCU cache hits on overdraw. */
++         sysmem_bandwidth += sysmem_draw_call_bandwidth;
+ 
+          /* Drawcalls access GMEM in GMEM rendering, but we do not want to ignore them completely.  The state changes
+           * between tiles also have an overhead.  The magic numbers of 11 and 10 are randomly chosen.
+@@ -1234,8 +1244,21 @@ struct tu_autotune::rp_history {
+ 
+          const VkExtent2D &tiles = cmd_state->tiling->vsc.tile_count;
+          const uint64_t bins = (uint64_t) tiles.width * tiles.height;
+-         if (bins > 1)
+-            gmem_bandwidth += (bins - 1) * rp_state->drawcall_count * replay_bytes_per_draw_bin(pdev);
++         if (bins > 1) {
++            const uint64_t replay_base = replay_bytes_per_draw_bin(pdev);
++            if (draw_cnt && mean_samples > 0 && pass_pixel_count > 0) {
++               const uint64_t samples_per_draw = mean_samples / draw_cnt;
++               const uint64_t cov_1024 = MIN2((samples_per_draw * 1024u) / pass_pixel_count, 1024u);
++               const uint64_t skip_1024 = 1024u - cov_1024;
++               /* Active bins pay full draw replay; VSC-culled bins pay only predicate skip overhead. */
++               gmem_bandwidth +=
++                  ((bins - 1) * draw_cnt * replay_base * (cov_1024 + skip_1024 / 10u)) / 1024u;
++               /* Wide-coverage draws cross multiple bins and amplify BV binning + BR vertex/raster work. */
++               gmem_bandwidth += ((bins - 1) * cov_1024 * mean_samples * 8u) / 1024u;
++            } else {
++               gmem_bandwidth += (bins - 1) * draw_cnt * replay_base;
++            }
++         }
+ 
+          /* Change the mode only for a clear win (15%), or a pass near the line
+           * flips between the two every few frames.

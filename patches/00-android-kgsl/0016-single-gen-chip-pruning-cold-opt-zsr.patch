@@ -1,0 +1,760 @@
+From: 𝕏0L0™ <217132185+davdxpx@users.noreply.github.com>
+Subject: [PATCH] build,tu: add single-gen chip pruning, cold -Oz, RMV toggle, and opt-in TU_ZSR loader
+SPDX-License-Identifier: GPL-3.0-only
+
+Add freedreno-tu-chips, freedreno-cold-opt, and freedreno-rmv Meson options, split vk_physical_device_features into a cold static library, guard explicit chip templates for all/a6xx/a7xx/a8xx builds, and add a thread-safe opt-in TU_ZSR lazy-loader using the 4-arg zsr_wrap_gipa ABI.
+
+---
+diff --git a/meson.build b/meson.build
+index b786bb1..25e21ed 100644
+--- a/meson.build
++++ b/meson.build
+@@ -352,6 +352,18 @@ if freedreno_kmds.length() != 0 and freedreno_kmds != [ 'msm' ] and with_freedre
+   endif
+ endif
+ 
++freedreno_cold_opt = get_option('freedreno-cold-opt')
++freedreno_cold_opt_args = freedreno_cold_opt != '' ? [freedreno_cold_opt] : []
++freedreno_tu_chips = get_option('freedreno-tu-chips')
++freedreno_tu_chip_args = []
++if freedreno_tu_chips == 'a6xx'
++  freedreno_tu_chip_args = ['-DFD_TU_CHIPS_A6XX=1']
++elif freedreno_tu_chips == 'a7xx'
++  freedreno_tu_chip_args = ['-DFD_TU_CHIPS_A7XX=1']
++elif freedreno_tu_chips == 'a8xx'
++  freedreno_tu_chip_args = ['-DFD_TU_CHIPS_A8XX=1']
++endif
++
+ # This has to be below the freedreno_kmds check since that can change system_has_kms_drm
+ with_gallium_kmsro = with_gallium_drm or (system_has_kms_drm and with_gallium_zink)
+ 
+diff --git a/meson.options b/meson.options
+index 10c5380..6f8c2ed 100644
+--- a/meson.options
++++ b/meson.options
+@@ -214,6 +214,28 @@ option(
+                 'gallium and vulkan driver',
+ )
+ 
++option(
++  'freedreno-tu-chips',
++  type : 'combo',
++  value : 'all',
++  choices : ['all', 'a6xx', 'a7xx', 'a8xx'],
++  description : 'Adreno chip generations to instantiate in Turnip templates',
++)
++
++option(
++  'freedreno-cold-opt',
++  type : 'string',
++  value : '',
++  description : 'Optional compiler optimization flag (e.g. -Oz) for cold compiler/table libraries',
++)
++
++option(
++  'freedreno-rmv',
++  type : 'boolean',
++  value : true,
++  description : 'Build Turnip Radeon Memory Visualizer support',
++)
++
+ option(
+   'amd-options',
+   type : 'array',
+diff --git a/src/compiler/nir/meson.build b/src/compiler/nir/meson.build
+index 9dd1523..15614ee 100644
+--- a/src/compiler/nir/meson.build
++++ b/src/compiler/nir/meson.build
+@@ -397,7 +397,7 @@ _libnir = static_library(
+   'nir',
+   [files_libnir, custom_targets_libnir],
+   include_directories : [inc_include, inc_src],
+-  c_args : [c_msvc_compat_args, soong_compat_c_args, no_override_init_args, no_misleading_indentation],
++  c_args : [c_msvc_compat_args, soong_compat_c_args, no_override_init_args, no_misleading_indentation, freedreno_cold_opt_args],
+   gnu_symbol_visibility : 'hidden',
+   dependencies : [idep_compiler, dep_valgrind, idep_mesautil, idep_nir_headers],
+   build_by_default : false,
+diff --git a/src/compiler/spirv/meson.build b/src/compiler/spirv/meson.build
+index 3fa5601..24a824e 100644
+--- a/src/compiler/spirv/meson.build
++++ b/src/compiler/spirv/meson.build
+@@ -87,7 +87,7 @@ libvtn = static_library(
+    vtn_generator_ids_h,
+   ],
+   include_directories : [inc_include, inc_src],
+-  c_args : [c_msvc_compat_args, soong_compat_c_args, no_override_init_args],
++  c_args : [c_msvc_compat_args, soong_compat_c_args, no_override_init_args, freedreno_cold_opt_args],
+   gnu_symbol_visibility : 'hidden',
+   dependencies : [dep_spirv_tools, idep_nir, dep_valgrind],
+   build_by_default : false,
+diff --git a/src/freedreno/common/freedreno_common.h b/src/freedreno/common/freedreno_common.h
+index 8e3832c..a38b2b7 100644
+--- a/src/freedreno/common/freedreno_common.h
++++ b/src/freedreno/common/freedreno_common.h
+@@ -17,7 +17,27 @@
+ #include <tuple>
+ #include <type_traits>
+ 
++#if defined(FD_TU_CHIPS_A6XX)
++#define __FD_GPU_GENS A6XX
++#define FD_HAS_A6XX 1
++#define FD_HAS_A7XX 0
++#define FD_HAS_A8XX 0
++#elif defined(FD_TU_CHIPS_A7XX)
++#define __FD_GPU_GENS A7XX
++#define FD_HAS_A6XX 0
++#define FD_HAS_A7XX 1
++#define FD_HAS_A8XX 0
++#elif defined(FD_TU_CHIPS_A8XX)
++#define __FD_GPU_GENS A8XX
++#define FD_HAS_A6XX 0
++#define FD_HAS_A7XX 0
++#define FD_HAS_A8XX 1
++#else
+ #define __FD_GPU_GENS A6XX, A7XX, A8XX
++#define FD_HAS_A6XX 1
++#define FD_HAS_A7XX 1
++#define FD_HAS_A8XX 1
++#endif
+ 
+ #define FD_GENX(FUNC_NAME)                                                   \
+    template <chip... CHIPs> constexpr auto FUNC_NAME##instantiate()          \
+@@ -35,6 +55,13 @@
+    static constexpr auto FUNC_NAME##tmpl##EXT __attribute__((used)) =        \
+       FUNC_NAME##inst##EXT<__FD_GPU_GENS>();
+ 
++#if defined(FD_TU_CHIPS_A6XX)
++#define FD_CALLX(info, thing) (&thing<A6XX>)
++#elif defined(FD_TU_CHIPS_A7XX)
++#define FD_CALLX(info, thing) (&thing<A7XX>)
++#elif defined(FD_TU_CHIPS_A8XX)
++#define FD_CALLX(info, thing) (&thing<A8XX>)
++#else
+ #define FD_CALLX(info, thing)                                                \
+    ({                                                                        \
+       decltype(&thing<A6XX>) genX_thing;                                     \
+@@ -53,6 +80,7 @@
+       }                                                                      \
+       genX_thing;                                                            \
+    })
++#endif
+ 
+ /* Helpers to deal with things that support ranges of chipsets: */
+ #define chip_range_support chip CHIP, typename Enable = void
+diff --git a/src/freedreno/fdl/meson.build b/src/freedreno/fdl/meson.build
+index 1d3c5ca..99a106b 100644
+--- a/src/freedreno/fdl/meson.build
++++ b/src/freedreno/fdl/meson.build
+@@ -14,7 +14,8 @@ libfreedreno_layout = static_library(
+     freedreno_xml_header_files,
+   ],
+   include_directories : [inc_freedreno, inc_include, inc_src],
+-  c_args : [no_override_init_args, soong_compat_c_args],
++  c_args : [no_override_init_args, soong_compat_c_args, freedreno_tu_chip_args],
++  cpp_args : [freedreno_tu_chip_args],
+   gnu_symbol_visibility : 'hidden',
+   dependencies : [idep_nir_headers, idep_mesautil, idep_libfreedreno_common],
+   build_by_default : false,
+diff --git a/src/freedreno/ir3/meson.build b/src/freedreno/ir3/meson.build
+index 21c172b..110e968 100644
+--- a/src/freedreno/ir3/meson.build
++++ b/src/freedreno/ir3/meson.build
+@@ -145,8 +145,8 @@ libfreedreno_ir3 = static_library(
+     ir3_lexer,
+   ],
+   include_directories : [inc_freedreno, inc_include, inc_src],
+-  c_args : [no_override_init_args, soong_compat_c_args],
+-  cpp_args : [soong_compat_cpp_args],
++  c_args : [no_override_init_args, soong_compat_c_args, freedreno_cold_opt_args],
++  cpp_args : [soong_compat_cpp_args, freedreno_cold_opt_args],
+   gnu_symbol_visibility : 'hidden',
+   link_with: [libir3encode, libfreedreno_common],
+   dependencies : [idep_libir3decode, idep_nir_headers, dep_dl, idep_mesautil],
+diff --git a/src/freedreno/isa/meson.build b/src/freedreno/isa/meson.build
+index b35c601..47e3134 100644
+--- a/src/freedreno/isa/meson.build
++++ b/src/freedreno/isa/meson.build
+@@ -33,6 +33,7 @@ decode_files = [
+ _libir3decode = static_library(
+   'ir3decode',
+   decode_files,
++  c_args: freedreno_cold_opt_args,
+   dependencies: [idep_mesautil, idep_isaspec_decode],
+   link_with: [libisaspec],
+   include_directories: [
+diff --git a/src/freedreno/perfcntrs/meson.build b/src/freedreno/perfcntrs/meson.build
+index 4386e6c..54cbe07 100644
+--- a/src/freedreno/perfcntrs/meson.build
++++ b/src/freedreno/perfcntrs/meson.build
+@@ -22,7 +22,7 @@ libfreedreno_perfcntrs = static_library(
+   'freedreno_perfcntrs',
+   [libfreedreno_perfcntrs_files, freedreno_xml_header_files],
+   include_directories : [inc_freedreno, inc_include, inc_src],
+-  c_args : [no_override_init_args, soong_compat_c_args],
++  c_args : [no_override_init_args, soong_compat_c_args, freedreno_cold_opt_args],
+   gnu_symbol_visibility : 'hidden',
+   link_with : [libfreedreno_common],
+   dependencies : [
+diff --git a/src/freedreno/vulkan/meson.build b/src/freedreno/vulkan/meson.build
+index 2b5eafe..bc1c118 100644
+--- a/src/freedreno/vulkan/meson.build
++++ b/src/freedreno/vulkan/meson.build
+@@ -1,6 +1,18 @@
+ # Copyright © 2017 Intel Corporation
+ # SPDX-License-Identifier: MIT
+ 
++tu_rmv_enabled = get_option('freedreno-rmv')
++tu_tmpl_variants = ['<A6XX>', '<A7XX>', '<A8XX>']
++if freedreno_tu_chips == 'a6xx'
++  tu_tmpl_variants = ['<A6XX>']
++elif freedreno_tu_chips == 'a7xx'
++  tu_tmpl_variants = ['<A7XX>']
++elif freedreno_tu_chips == 'a8xx'
++  tu_tmpl_variants = ['<A8XX>']
++endif
++
++tu_rmv_ep_args = tu_rmv_enabled ? ['--device-prefix', 'tu_rmv'] : []
++
+ tu_entrypoints = custom_target(
+   'tu_entrypoints',
+   input : [vk_entrypoints_gen, vk_api_xml],
+@@ -10,9 +22,9 @@ tu_entrypoints = custom_target(
+     '--out-h', '@OUTPUT0@', '--out-c', '@OUTPUT1@', '--prefix', 'tu',
+     '--include', 'adreno_common.xml.h',
+     '--tmpl-prefix', 'tu', '--tmpl-param', 'chip CHIP',
+-    '--tmpl-variants', '<A6XX>', '<A7XX>', '<A8XX>',
++    '--tmpl-variants', tu_tmpl_variants,
+     vulkan_gen_beta_arg,
+-    '--device-prefix', 'tu_rmv',
++    tu_rmv_ep_args,
+   ],
+   depend_files : vk_entrypoints_gen_depend_files,
+ )
+@@ -32,7 +44,6 @@ tu_drirc = custom_target(
+ 
+ libtu_files = files(
+   'bvh/tu_bvh_defines.h',
+-  'layers/tu_rmv_layer.cc',
+   'tu_acceleration_structure.cc',
+   'tu_autotune.cc',
+   'tu_buffer.cc',
+@@ -57,13 +68,15 @@ libtu_files = files(
+   'tu_sampler.cc',
+   'tu_query_pool.cc',
+   'tu_queue.cc',
+-  'tu_rmv.cc',
+   'tu_shader.cc',
+   'tu_suballoc.cc',
+   'tu_subsampled_image.cc',
+   'tu_tile_config.cc',
+   'tu_util.cc',
+ )
++if tu_rmv_enabled
++  libtu_files += files('layers/tu_rmv_layer.cc', 'tu_rmv.cc')
++endif
+ 
+ libtu_files += custom_target(
+   'float32_spv.h',
+@@ -101,7 +114,10 @@ libtu_includes = [
+ 
+ tu_link_with = []
+ tu_deps = []
+-tu_flags = [sse2_args]
++tu_flags = [sse2_args, freedreno_tu_chip_args]
++if not tu_rmv_enabled
++  tu_flags += '-DTU_DISABLE_RMV=1'
++endif
+ 
+ tu_wsi = false
+ 
+diff --git a/src/freedreno/vulkan/tu_clear_blit.cc b/src/freedreno/vulkan/tu_clear_blit.cc
+index c60e8e8..14757d2 100644
+--- a/src/freedreno/vulkan/tu_clear_blit.cc
++++ b/src/freedreno/vulkan/tu_clear_blit.cc
+@@ -2398,6 +2398,12 @@ event_blit_run(struct tu_cmd_buffer *cmd,
+    tu_emit_event_write<CHIP>(cmd, cs, FD_CCU_RESOLVE);
+ }
+ 
++#if FD_HAS_A7XX
++#define TU_GENERIC_CLEAR_CHIP A7XX
++#elif FD_HAS_A8XX
++#define TU_GENERIC_CLEAR_CHIP A8XX
++#endif
++
+ static void
+ tu7_generic_layer_clear(struct tu_cmd_buffer *cmd,
+                         struct tu_cs *cs,
+@@ -2409,6 +2415,7 @@ tu7_generic_layer_clear(struct tu_cmd_buffer *cmd,
+                         const VkClearValue *value,
+                         uint32_t a)
+ {
++#if FD_HAS_A7XX || FD_HAS_A8XX
+    const struct tu_render_pass_attachment *att =
+       &cmd->state.pass->attachments[a];
+    const struct tu_image_view *iview = cmd->state.attachments[a];
+@@ -2421,7 +2428,10 @@ tu7_generic_layer_clear(struct tu_cmd_buffer *cmd,
+    tu_cs_emit_array(cs, clear_vals, 4);
+ 
+    event_blit_setup(cs, buffer_id, att, BLIT_EVENT_CLEAR, clear_mask);
+-   event_blit_run<A7XX>(cmd, cs, att, fdl_view, layer, separate_stencil);
++   event_blit_run<TU_GENERIC_CLEAR_CHIP>(cmd, cs, att, fdl_view, layer, separate_stencil);
++#else
++   UNREACHABLE("generic clear unavailable on pure A6XX build");
++#endif
+ }
+ 
+ 
+@@ -4603,8 +4613,9 @@ clear_image_event_blit(struct tu_cmd_buffer *cmd,
+    struct tu_cs *cs = &cmd->cs;
+    const bool ubwc = tu_ubwc_write_image(cmd, image);
+ 
++#if FD_HAS_A7XX || FD_HAS_A8XX
+    tu_cs_emit_regs(cs,
+-                   RB_CLEAR_TARGET(A7XX, .clear_mode = CLEAR_MODE_SYSMEM));
++                   RB_CLEAR_TARGET(TU_GENERIC_CLEAR_CHIP, .clear_mode = CLEAR_MODE_SYSMEM));
+ 
+    tu_cs_emit_pkt4(cs, REG_A6XX_RB_RESOLVE_CNTL_0, 1);
+    tu_cs_emit(cs, 0);
+@@ -4643,13 +4654,16 @@ clear_image_event_blit(struct tu_cmd_buffer *cmd,
+          .baseArrayLayer = range->baseArrayLayer,
+          .layerCount = 1,
+       };
+-      tu_image_view_copy_blit<A7XX>(&dst, image, format, &subresource, 0, false, ubwc);
++      tu_image_view_copy_blit<TU_GENERIC_CLEAR_CHIP>(&dst, image, format, &subresource, 0, false, ubwc);
+ 
+       for (uint32_t layer = 0; layer < layer_count; layer++) {
+-         event_blit_run<A7XX>(cmd, cs, NULL, &dst, layer,
++         event_blit_run<TU_GENERIC_CLEAR_CHIP>(cmd, cs, NULL, &dst, layer,
+                               aspect_mask == VK_IMAGE_ASPECT_STENCIL_BIT);
+       }
+    }
++#else
++   UNREACHABLE("generic clear unavailable on pure A6XX build");
++#endif
+ }
+ 
+ static bool
+@@ -5416,21 +5430,25 @@ tu7_clear_attachment_generic_single_rect(
+                                          fdm_apply_gmem_clear_coords, state);
+       }
+ 
++#if FD_HAS_A7XX || FD_HAS_A8XX
+       if (att->format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
+          if (clear_att->aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) {
+-            uint32_t buffer_id = tu_resolve_group_include_buffer<A7XX>(resolve_group, VK_FORMAT_D32_SFLOAT);
++            uint32_t buffer_id = tu_resolve_group_include_buffer<TU_GENERIC_CLEAR_CHIP>(resolve_group, VK_FORMAT_D32_SFLOAT);
+             tu7_generic_layer_clear(cmd, cs, buffer_id, PIPE_FORMAT_Z32_FLOAT, mask,
+                                     false, layer, value, a);
+          }
+          if (clear_att->aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT) {
+-            uint32_t buffer_id = tu_resolve_group_include_buffer<A7XX>(resolve_group, VK_FORMAT_S8_UINT);
++            uint32_t buffer_id = tu_resolve_group_include_buffer<TU_GENERIC_CLEAR_CHIP>(resolve_group, VK_FORMAT_S8_UINT);
+             tu7_generic_layer_clear(cmd, cs, buffer_id, PIPE_FORMAT_S8_UINT, mask, true,
+                                     layer, value, a);
+          }
+       } else {
+-         uint32_t buffer_id = tu_resolve_group_include_buffer<A7XX>(resolve_group, att->format);
++         uint32_t buffer_id = tu_resolve_group_include_buffer<TU_GENERIC_CLEAR_CHIP>(resolve_group, att->format);
+          tu7_generic_layer_clear(cmd, cs, buffer_id, format, mask, false, layer, value, a);
+       }
++#else
++      UNREACHABLE("generic clear unavailable on pure A6XX build");
++#endif
+    }
+ 
+    if (cmd->state.fdm_enabled)
+@@ -5490,7 +5508,11 @@ tu_clear_attachments_generic(struct tu_cmd_buffer *cmd,
+       }
+    }
+ 
+-   tu_emit_resolve_group<A7XX>(cmd, cs, &resolve_group);
++#if FD_HAS_A7XX || FD_HAS_A8XX
++   tu_emit_resolve_group<TU_GENERIC_CLEAR_CHIP>(cmd, cs, &resolve_group);
++#else
++   UNREACHABLE("generic clear unavailable on pure A6XX build");
++#endif
+ 
+    TU_CALLX(cmd->device, tu_flush_for_access)(cmd->device, &cmd->state.renderpass_cache, TU_ACCESS_BLIT_WRITE_GMEM, TU_ACCESS_NONE);
+ }
+@@ -5701,21 +5723,25 @@ tu7_generic_clear_attachment(struct tu_cmd_buffer *cmd,
+       } else if (per_layer_render_area) {
+          tu6_emit_blit_scissor(cmd, cs, layer, false);
+       }
++#if FD_HAS_A7XX || FD_HAS_A8XX
+       if (att->format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
+          if (att->clear_mask & VK_IMAGE_ASPECT_DEPTH_BIT) {
+-            uint32_t buffer_id = tu_resolve_group_include_buffer<A7XX>(resolve_group, VK_FORMAT_D32_SFLOAT);
++            uint32_t buffer_id = tu_resolve_group_include_buffer<TU_GENERIC_CLEAR_CHIP>(resolve_group, VK_FORMAT_D32_SFLOAT);
+             tu7_generic_layer_clear(cmd, cs, buffer_id, PIPE_FORMAT_Z32_FLOAT, mask,
+                                     false, layer, value, a);
+          }
+          if (att->clear_mask & VK_IMAGE_ASPECT_STENCIL_BIT) {
+-            uint32_t buffer_id = tu_resolve_group_include_buffer<A7XX>(resolve_group, VK_FORMAT_S8_UINT);
++            uint32_t buffer_id = tu_resolve_group_include_buffer<TU_GENERIC_CLEAR_CHIP>(resolve_group, VK_FORMAT_S8_UINT);
+             tu7_generic_layer_clear(cmd, cs, buffer_id, PIPE_FORMAT_S8_UINT, mask, true,
+                                     layer, value, a);
+          }
+       } else {
+-         uint32_t buffer_id = tu_resolve_group_include_buffer<A7XX>(resolve_group, att->format);
++         uint32_t buffer_id = tu_resolve_group_include_buffer<TU_GENERIC_CLEAR_CHIP>(resolve_group, att->format);
+          tu7_generic_layer_clear(cmd, cs, buffer_id, format, mask, false, layer, value, a);
+       }
++#else
++      UNREACHABLE("generic clear unavailable on pure A6XX build");
++#endif
+    }
+ 
+    TU_CALLX(cmd->device, tu_flush_for_access)(
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index efbb4cb..7264241 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -403,13 +403,13 @@ tu_emit_rt_workaround(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+ 
+    tu_cs_emit_regs(cs, SP_CS_HYSTERESIS(CHIP, .dword = 0x10000));
+    tu_cs_emit_regs(cs, SP_PS_HYSTERESIS(CHIP, .dword = 0x10000));
+-   tu_emit_event_write<A7XX>(cmd, cs, FD_DUMMY_EVENT);
++   tu_emit_event_write<CHIP>(cmd, cs, FD_DUMMY_EVENT);
+    tu_cs_emit_regs(cs, SP_CS_HYSTERESIS(CHIP, .dword = 0));
+    tu_cs_emit_regs(cs, SP_PS_HYSTERESIS(CHIP, .dword = 0));
+-   tu_emit_event_write<A7XX>(cmd, cs, FD_DUMMY_EVENT);
+-   tu_emit_event_write<A7XX>(cmd, cs, FD_DUMMY_EVENT);
+-   tu_emit_event_write<A7XX>(cmd, cs, FD_DUMMY_EVENT);
+-   tu_emit_event_write<A7XX>(cmd, cs, FD_DUMMY_EVENT);
++   tu_emit_event_write<CHIP>(cmd, cs, FD_DUMMY_EVENT);
++   tu_emit_event_write<CHIP>(cmd, cs, FD_DUMMY_EVENT);
++   tu_emit_event_write<CHIP>(cmd, cs, FD_DUMMY_EVENT);
++   tu_emit_event_write<CHIP>(cmd, cs, FD_DUMMY_EVENT);
+ 
+    tu_cs_emit_pkt7(cs, CP_SET_MARKER, 1);
+    tu_cs_emit(cs, A6XX_CP_SET_MARKER_0_RT_WA_END);
+@@ -1108,6 +1108,7 @@ tu6_emit_render_cntl(struct tu_cmd_buffer *cmd,
+                      struct tu_cs *cs,
+                      bool binning);
+ 
++#if FD_HAS_A6XX
+ template <>
+ void
+ tu6_emit_render_cntl<A6XX>(struct tu_cmd_buffer *cmd,
+@@ -1169,7 +1170,9 @@ tu6_emit_render_cntl<A6XX>(struct tu_cmd_buffer *cmd,
+    tu_cs_emit(cs, RB_RENDER_CNTL(A6XX).reg);
+    tu_cs_emit(cs, cntl);
+ }
++#endif
+ 
++#if FD_HAS_A7XX
+ template <>
+ void
+ tu6_emit_render_cntl<A7XX>(struct tu_cmd_buffer *cmd,
+@@ -1178,7 +1181,9 @@ tu6_emit_render_cntl<A7XX>(struct tu_cmd_buffer *cmd,
+                      bool binning)
+ {
+ }
++#endif
+ 
++#if FD_HAS_A8XX
+ template <>
+ void
+ tu6_emit_render_cntl<A8XX>(struct tu_cmd_buffer *cmd,
+@@ -1187,6 +1192,7 @@ tu6_emit_render_cntl<A8XX>(struct tu_cmd_buffer *cmd,
+                      bool binning)
+ {
+ }
++#endif
+ 
+ void
+ tu6_emit_blit_scissor(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+@@ -7895,7 +7901,7 @@ tu7_emit_subpass_shading_rate(struct tu_cmd_buffer *cmd,
+                          GRAS_QUALITY_BUFFER_DIMENSION(CHIP));
+          tu_cs_emit_regs(cs, GRAS_QUALITY_BUFFER_PITCH(CHIP));
+          tu_cs_emit_regs(cs, GRAS_QUALITY_BUFFER_BASE(CHIP));
+-         tu_emit_raw_event_write<A7XX>(cmd, cs, LRZ_Q_CACHE_INVALIDATE,
++         tu_emit_raw_event_write<CHIP>(cmd, cs, LRZ_Q_CACHE_INVALIDATE,
+                                        false);
+          cmd->prev_fsr_is_null = true;
+       }
+@@ -7919,7 +7925,7 @@ tu7_emit_subpass_shading_rate(struct tu_cmd_buffer *cmd,
+    tu_cs_emit_regs(
+       cs, GRAS_QUALITY_BUFFER_BASE(CHIP, .qword = iview->view.base_addr));
+ 
+-   tu_emit_raw_event_write<A7XX>(cmd, cs, LRZ_Q_CACHE_INVALIDATE, false);
++   tu_emit_raw_event_write<CHIP>(cmd, cs, LRZ_Q_CACHE_INVALIDATE, false);
+    cmd->prev_fsr_is_null = false;
+ }
+ 
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 0040193..12f7bf9 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3085,17 +3085,26 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+       &dispatch_table, &tu_device_entrypoints, override_initial_entrypoints);
+ 
+    switch (fd_dev_gen(&physical_device->dev_id)) {
++#if FD_HAS_A6XX
+    case 6:
+       vk_device_dispatch_table_from_entrypoints(
+          &dispatch_table, &tu_device_entrypoints_a6xx, false);
+       break;
++#endif
++#if FD_HAS_A7XX
+    case 7:
+       vk_device_dispatch_table_from_entrypoints(
+          &dispatch_table, &tu_device_entrypoints_a7xx, false);
+       break;
++#endif
++#if FD_HAS_A8XX
+    case 8:
+       vk_device_dispatch_table_from_entrypoints(
+          &dispatch_table, &tu_device_entrypoints_a8xx, false);
++      break;
++#endif
++   default:
++      UNREACHABLE("Unsupported chip generation for this Turnip build");
+    }
+ 
+    vk_device_dispatch_table_from_entrypoints(
+@@ -3784,6 +3793,74 @@ tu_GetInstanceProcAddr(VkInstance _instance, const char *pName)
+                                     pName);
+ }
+ 
++#ifdef __ANDROID__
++#include <dlfcn.h>
++#include <pthread.h>
++typedef int (*tu_zsr_wrap_gipa_fn)(PFN_vkGetInstanceProcAddr base_gipa,
++                                   PFN_vkCreateInstance base_ci,
++                                   PFN_vkGetInstanceProcAddr *out_gipa,
++                                   PFN_vkCreateInstance *out_ci);
++
++static PFN_vkGetInstanceProcAddr
++tu_zsr_get_gipa(void)
++{
++   static int state = 0; /* 0=uninit, 1=loaded, -1=disabled/missing */
++   static PFN_vkGetInstanceProcAddr wrapped_gipa = NULL;
++   static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
++
++   int s = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
++   if (likely(s != 0))
++      return s > 0 ? wrapped_gipa : NULL;
++
++   pthread_mutex_lock(&mu);
++   s = __atomic_load_n(&state, __ATOMIC_RELAXED);
++   if (s != 0) {
++      pthread_mutex_unlock(&mu);
++      return s > 0 ? wrapped_gipa : NULL;
++   }
++
++   const char *env = getenv("TU_ZSR");
++   if (!env || env[0] == '\0' || (env[0] == '0' && env[1] == '\0')) {
++      __atomic_store_n(&state, -1, __ATOMIC_RELEASE);
++      pthread_mutex_unlock(&mu);
++      return NULL;
++   }
++
++   Dl_info info;
++   char path[512];
++   void *handle = NULL;
++   if (dladdr((const void *) &tu_zsr_get_gipa, &info) && info.dli_fname) {
++      const char *slash = strrchr(info.dli_fname, '/');
++      if (slash) {
++         size_t dirlen = (size_t) (slash - info.dli_fname);
++         if (dirlen + sizeof("/libturnip_zsr.so") < sizeof(path)) {
++            memcpy(path, info.dli_fname, dirlen);
++            memcpy(path + dirlen, "/libturnip_zsr.so", sizeof("/libturnip_zsr.so"));
++            handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
++         }
++      }
++   }
++   if (!handle)
++      handle = dlopen("libturnip_zsr.so", RTLD_NOW | RTLD_LOCAL);
++
++   if (handle) {
++      tu_zsr_wrap_gipa_fn fn = (tu_zsr_wrap_gipa_fn) dlsym(handle, "zsr_wrap_gipa");
++      PFN_vkGetInstanceProcAddr out_gipa = NULL;
++      PFN_vkCreateInstance out_ci = NULL;
++      PFN_vkCreateInstance base_ci =
++         (PFN_vkCreateInstance) tu_GetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance");
++      if (fn && fn(tu_GetInstanceProcAddr, base_ci, &out_gipa, &out_ci) == 0 &&
++          out_gipa && out_gipa != tu_GetInstanceProcAddr) {
++         wrapped_gipa = out_gipa;
++      }
++   }
++
++   __atomic_store_n(&state, wrapped_gipa ? 1 : -1, __ATOMIC_RELEASE);
++   pthread_mutex_unlock(&mu);
++   return wrapped_gipa;
++}
++#endif
++
+ /* The loader wants us to expose a second GetInstanceProcAddr function
+  * to work around certain LD_PRELOAD issues seen in apps.
+  */
+@@ -3791,6 +3868,11 @@ PUBLIC
+ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
+ vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName)
+ {
++#ifdef __ANDROID__
++   PFN_vkGetInstanceProcAddr zsr_gipa = tu_zsr_get_gipa();
++   if (unlikely(zsr_gipa))
++      return zsr_gipa(instance, pName);
++#endif
+    return tu_GetInstanceProcAddr(instance, pName);
+ }
+ 
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index 5fb7098..feaaf3f 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -502,6 +502,7 @@ tu_image_view_init_ubwc(struct tu_device *device,
+       iview->swapped = view_swap != base_swap;
+       if (iview->swapped) {
+          /* The TP does apply it in tiled images. */
++#if FD_HAS_A8XX && FD_HAS_A7XX
+          if (device->physical_device->info->chip >= 8) {
+             tu_desc_set_swap<A8XX>(iview->view.descriptor, swap);
+             tu_desc_set_swap<A8XX>(iview->view.storage_descriptor, swap);
+@@ -509,6 +510,13 @@ tu_image_view_init_ubwc(struct tu_device *device,
+             tu_desc_set_swap<A7XX>(iview->view.descriptor, swap);
+             tu_desc_set_swap<A7XX>(iview->view.storage_descriptor, swap);
+          }
++#elif FD_HAS_A8XX
++         tu_desc_set_swap<A8XX>(iview->view.descriptor, swap);
++         tu_desc_set_swap<A8XX>(iview->view.storage_descriptor, swap);
++#elif FD_HAS_A7XX
++         tu_desc_set_swap<A7XX>(iview->view.descriptor, swap);
++         tu_desc_set_swap<A7XX>(iview->view.storage_descriptor, swap);
++#endif
+       }
+    }
+ 
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index 0fdca97..b28c524 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -841,7 +841,7 @@ tu_lrz_before_sysmem_br(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+           */
+          if (lrz->fast_clear)
+             tu_cs_emit_regs(cs, GRAS_LRZ_DEPTH_CLEAR(CHIP, lrz->depth_clear_value.depthStencil.depth));
+-      } else {
++      } else if constexpr (CHIP >= A7XX) {
+          /* To workaround the same HW errata as above, but where we don't know
+           * the clear value, copy the clear value from memory to the register.
+           * This is tricky because there are two and we have to select the
+@@ -852,7 +852,7 @@ tu_lrz_before_sysmem_br(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+             lrz->image_view->image->iova + lrz->image_view->image->lrz_layout.lrz_fc_offset;
+          // FIXME hard-coding A7XX here and below is wrong!
+          uint64_t br_cur_buffer_iova =
+-            lrz_fc_iova + offsetof(fd_lrzfc_layout<A7XX>, br_cur_buffer);
++            lrz_fc_iova + offsetof(fd_lrzfc_layout<CHIP>, br_cur_buffer);
+ 
+          /* Make sure the value is written to memory. */
+          tu_emit_event_write<CHIP>(cmd, cs, FD_CACHE_CLEAN);
+@@ -868,13 +868,13 @@ tu_lrz_before_sysmem_br(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+          tu_cs_emit(cs, if_dwords + 1);
+          /*    GRAS_LRZ_DEPTH_CLEAR = lrz_fc->buffer[1].depth_clear_val */
+          cs->mem_to_reg(GRAS_LRZ_DEPTH_CLEAR(CHIP),
+-                        lrz_fc_iova + offsetof(fd_lrzfc_layout<A7XX>, buffer[1].depth_clear_val));
++                        lrz_fc_iova + offsetof(fd_lrzfc_layout<CHIP>, buffer[1].depth_clear_val));
+ 
+          /* } else { */
+          tu_cs_emit_pkt7(cs, CP_NOP, else_dwords);
+          /*    GRAS_LRZ_DEPTH_CLEAR = lrz_fc->buffer[0].depth_clear_val */
+          cs->mem_to_reg(GRAS_LRZ_DEPTH_CLEAR(CHIP),
+-                        lrz_fc_iova + offsetof(fd_lrzfc_layout<A7XX>, buffer[0].depth_clear_val));
++                        lrz_fc_iova + offsetof(fd_lrzfc_layout<CHIP>, buffer[0].depth_clear_val));
+          /* } */
+       }
+    }
+diff --git a/src/freedreno/vulkan/tu_query_pool.cc b/src/freedreno/vulkan/tu_query_pool.cc
+index 89fd2a2..710176e 100644
+--- a/src/freedreno/vulkan/tu_query_pool.cc
++++ b/src/freedreno/vulkan/tu_query_pool.cc
+@@ -2405,7 +2405,7 @@ tu_CmdWriteAccelerationStructuresPropertiesKHR(VkCommandBuffer commandBuffer,
+    struct tu_cs *cs = &cmd->cs;
+ 
+    /* Flush any AS builds */
+-   tu_emit_cache_flush<A7XX>(cmd);
++   TU_CALLX(cmd->device, tu_emit_cache_flush)(cmd);
+ 
+    for (uint32_t i = 0; i < accelerationStructureCount; ++i) {
+       uint32_t query = i + firstQuery;
+diff --git a/src/freedreno/vulkan/tu_rmv.h b/src/freedreno/vulkan/tu_rmv.h
+index 9f06f1c..2aaf1e7 100644
+--- a/src/freedreno/vulkan/tu_rmv.h
++++ b/src/freedreno/vulkan/tu_rmv.h
+@@ -10,6 +10,11 @@
+ 
+ #include "rmv/vk_rmv_common.h"
+ 
++#ifdef TU_DISABLE_RMV
++#define TU_RMV(func, device, ...) do {} while (0)
++static inline void tu_memory_trace_init(struct tu_device *device) {}
++static inline void tu_memory_trace_finish(struct tu_device *device) {}
++#else
+ #define TU_RMV(func, device, ...) do { \
+       if (unlikely((device)->vk.memory_trace_data.is_enabled)) \
+          tu_rmv_log_##func(device, __VA_ARGS__); \
+@@ -20,6 +25,7 @@ tu_memory_trace_init(struct tu_device *device);
+ 
+ void
+ tu_memory_trace_finish(struct tu_device *device);
++#endif
+ 
+ void
+ tu_rmv_log_heap_create(struct tu_device *device,
+diff --git a/src/vulkan/runtime/meson.build b/src/vulkan/runtime/meson.build
+index 3679129..996d026 100644
+--- a/src/vulkan/runtime/meson.build
++++ b/src/vulkan/runtime/meson.build
+@@ -179,7 +179,6 @@ vulkan_lite_runtime_files += [
+   vk_common_entrypoints,
+   vk_dispatch_trampolines,
+   vk_format_info,
+-  vk_physical_device_features,
+   vk_physical_device_properties,
+   vk_physical_device_spirv_caps,
+   vk_synchronization_helpers,
+@@ -301,6 +300,16 @@ libvulkan_runtime = static_library(
+   build_by_default : false,
+ )
+ 
++libvulkan_runtime_cold = static_library(
++  'vulkan_runtime_cold',
++  [vk_physical_device_features],
++  include_directories : [inc_include, inc_src],
++  dependencies : vulkan_lite_runtime_deps,
++  c_args : [c_msvc_compat_args, soong_compat_c_args, freedreno_cold_opt_args],
++  gnu_symbol_visibility : 'hidden',
++  build_by_default : false,
++)
++
+ libvulkan_instance = static_library(
+   'vulkan_instance',
+   ['vk_instance.c'],
+@@ -313,12 +322,12 @@ libvulkan_instance = static_library(
+ 
+ if get_option('backend').startswith('vs')
+   idep_vulkan_runtime_body = declare_dependency(
+-    link_with : [libvulkan_lite_runtime, libvulkan_runtime, libvulkan_instance],
++    link_with : [libvulkan_lite_runtime, libvulkan_runtime_cold, libvulkan_runtime, libvulkan_instance],
+     dependencies : vulkan_runtime_deps,
+   )
+ else
+   idep_vulkan_runtime_body = declare_dependency(
+-    link_whole : [libvulkan_lite_runtime, libvulkan_runtime, libvulkan_instance],
++    link_whole : [libvulkan_lite_runtime, libvulkan_runtime_cold, libvulkan_runtime, libvulkan_instance],
+     dependencies : vulkan_runtime_deps,
+   )
+ endif
+diff --git a/src/vulkan/util/meson.build b/src/vulkan/util/meson.build
+index 34d3f46..03be623 100644
+--- a/src/vulkan/util/meson.build
++++ b/src/vulkan/util/meson.build
+@@ -133,7 +133,7 @@ libvulkan_util = static_library(
+    vk_struct_type_cast, vk_extensions],
+   include_directories : [inc_include, inc_src, '.'],
+   dependencies : [vulkan_wsi_deps, idep_mesautil, idep_nir_headers],
+-  c_args : [c_msvc_compat_args, soong_compat_c_args],
++  c_args : [c_msvc_compat_args, soong_compat_c_args, freedreno_cold_opt_args],
+   gnu_symbol_visibility : 'hidden',
+   build_by_default : false,
+ )
