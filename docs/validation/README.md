@@ -84,6 +84,7 @@ those two rows separate rather than pooling them.
 | [pn11](pn11.md) | `27.0.0-pn11` | `b4f9331` | 86 | GPL-3.0-only | `armv8-a` | 10,354,865 B | Fixes `0006` scan-loop exit (`72/72` host); `38/38` Thor; cold+warm OoT clean; 18/18 conf |
 | [pn12](pn12.md) | `27.0.0-pn12` | `2239991` | 104 | GPL-3.0-only | `armv8-a` | 10,485,553 B | -12.9% CPU recording (`-18.0%` insns); no `--novs` on `a7xx-opt`; OoT clean; 18/18 conf; all 4 CTS pass |
 | [pn13](pn13.md) | `27.0.0-pn13` | `main` | 110 | GPL-3.0-only | `armv8-a` | 10,092,337 B (`a7xx-pgo`: 9,109,297 B) | -23.9% CPU recording vs `pn11` (`p13`), `ubwc_probe` 129/0, depth-only 1.85x, OoT heavy 28.3 fps, 18/18 conf, all 4 CTS pass |
+| [pn14](pn14.md) | `T14` | `main` | 119 | GPL-3.0-only | `armv8-a` | 8,121,937 B (`a7xx-pgo`: 7,405,977 B) | `record_bench` 1,823.0 us (-20.1% vs T13), `ubwc_probe` 257/0, all `draw_bench` rows ahead of TurnipZ v0.6.0, `.text` 3.78 MB (`a7xx-pgo`, zero features removed), opt-in ZSR + context recovery, OoT heavy 29.1 fps, 18/18 conf, all 4 CTS pass (27,711) |
 
 ## Cross-Version Lab Benchmarks (`turnip-vlab`)
 

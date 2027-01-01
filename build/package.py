@@ -18,6 +18,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -33,7 +34,7 @@ MAX_META_BYTES = 4096
 MAX_NAME_LEN = 16
 DETERMINISTIC_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 DEFAULT_LICENSE = "GPL-3.0-only"
-DEFAULT_DRIVER_VERSION = "27.0.0-pn14"
+DEFAULT_DRIVER_VERSION = "T14"
 
 TARGET_ALIASES = {
     "a6xx-opt": ("a6xx-opt", "standard-a6xx-a7xx"),
@@ -78,10 +79,36 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def resolve_t_version(version: str) -> str:
+    """Normalize version strings such as '27.0.0-pn14' or 'T14' to 'T14'."""
+    m = re.search(r"-pn(\d+)(.*)$", version)
+    if m:
+        return f"T{m.group(1)}{m.group(2)}"
+    return version
+
+
+def build_zip_name(target: dict, version: str, pgo_mode: str, novs: bool) -> str:
+    """Create release ZIP filename following docs/RELEASE.md."""
+    zip_tags = {
+        "universal": "universal",
+        "a6xx-opt": "a6xx",
+        "a7xx-opt": "a7xx",
+        "a7xx-pgo": "a7xx-pgo",
+        "a8xx-gen8": "a8xx",
+    }
+    t_ver = resolve_t_version(version)
+    tag = zip_tags.get(target["id"], target["shortName"])
+    if novs:
+        tag += "-novs"
+    if pgo_mode == "gen":
+        tag += "-pgo-gen"
+    elif pgo_mode == "use" and tag != "a7xx-pgo":
+        tag += "-pgo-use"
+    return f"Peanuts-{t_ver}-{tag}.zip"
+
+
 def build_meta_name(target: dict, version: str, pgo_mode: str, novs: bool) -> str:
     """Create a DriverZip-safe, HUD-safe meta.json name (<= 16 chars)."""
-    import re
-
     short_tags = {
         "universal": "univ",
         "a6xx-opt": "a6xx",
@@ -89,8 +116,7 @@ def build_meta_name(target: dict, version: str, pgo_mode: str, novs: bool) -> st
         "a7xx-pgo": "7pgo",
         "a8xx-gen8": "a8xx",
     }
-    m = re.search(r"-pn(\d+)", version)
-    t_ver = f"T{m.group(1)}" if m else version
+    t_ver = resolve_t_version(version)
     tid = target["id"]
     if tid == "a7xx-opt" and novs:
         tag = "7nv"
@@ -243,14 +269,16 @@ def update_manifest(
             "license": DEFAULT_LICENSE,
             "vendor": "Mesa",
             "libName": lock["libName"],
-            "mesaVersion": version,
+            "packageVersion": version,
+            "mesaVersion": lock["mesa"]["version"],
             "mesaCommit": mesa_commit,
             "ndk": lock["ndk"]["revision"],
             "drivers": [],
         }
 
     manifest["license"] = DEFAULT_LICENSE
-    manifest["mesaVersion"] = version
+    manifest["packageVersion"] = version
+    manifest["mesaVersion"] = lock["mesa"]["version"]
     manifest["mesaCommit"] = mesa_commit
     manifest["ndk"] = lock["ndk"]["revision"]
     manifest["libName"] = lock["libName"]
@@ -382,13 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     meta_obj = json.loads(meta_bytes.decode("utf-8"))
 
-    variant_suffix = ""
-    if args.novs:
-        variant_suffix += "-novs"
-    if args.pgo_mode != "off":
-        variant_suffix += f"-pgo-{args.pgo_mode}"
-
-    zip_name = args.zip_name or f"{target['artifactStem']}{variant_suffix}-{version}-{args.tu_build_id[:8]}.zip"
+    zip_name = args.zip_name or build_zip_name(target, version, args.pgo_mode, args.novs)
     zip_path = args.out / zip_name
 
     notice_bytes = (REPO_ROOT / "NOTICE").read_bytes().replace(b"\r\n", b"\n")

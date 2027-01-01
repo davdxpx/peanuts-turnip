@@ -30,7 +30,7 @@ AUDIT_SCRIPT = REPO_ROOT / "verify" / "elf_audit.py"
 CHIP_SCRIPT = REPO_ROOT / "verify" / "chip_check.py"
 
 FORBIDDEN_FLAGS = ("-ffast-math", "-msve", "-msve2", "+sve", "+sve2")
-DEFAULT_DRIVER_VERSION = "27.0.0-pn13"
+DEFAULT_DRIVER_VERSION = "T14"
 DEFAULT_LLVM_PROFILE_FILE = "/sdcard/Android/data/dev.peanuts.android.test/files/pgo/turnip-%p.profraw"
 
 TARGET_ALIASES = {
@@ -667,7 +667,14 @@ def main(argv: list[str] | None = None) -> int:
         pkg_cmd.append("--novs")
     run_cmd(pkg_cmd, dry_run=args.dry_run)
 
-    zip_name = args.zip_name or f"{target['artifactStem']}{variant_suffix}-{version}-{tu_build_id[:8]}.zip"
+    if args.zip_name:
+        zip_name = args.zip_name
+    else:
+        build_dir_str = str(REPO_ROOT / "build")
+        if build_dir_str not in sys.path:
+            sys.path.insert(0, build_dir_str)
+        from package import build_zip_name
+        zip_name = build_zip_name(target, version, pgo_mode, args.novs)
     zip_path = args.out / zip_name
     if not args.skip_audit:
         audit_cmd = [sys.executable, str(AUDIT_SCRIPT), str(zip_path), "--lib-name", lib_name]

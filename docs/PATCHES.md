@@ -5,7 +5,7 @@ What `peanuts-turnip` changes on top of the pinned Mesa commit
 is the one in `patches/series/*.series`; `patches/registry.json` has the
 machine-readable list. Each patch file names its author and source.
 
-## Active in `pn13`
+## Active in T14 (`pn14`)
 
 ### `00-android-kgsl/`
 
@@ -25,6 +25,8 @@ machine-readable list. Each patch file names its author and source.
 | `0012-big-gpu-pages` | Aligns big buffers so the GPU can use big pages |
 | `0013-ubwc-7` | Starts on kernels that report UBWC version 7 (Adreno 845 and 850 in Qualcomm's source) |
 | `0014-kgsl-submit-fastpath` | Skips `kgsl_syncobj_merge()` when `wait_count == 0` and omits kernel timestamp syncpoints already retired in cache |
+| `0015-kgsl-no-snapshot-context-recovery` | Sets `KGSL_CONTEXT_NO_SNAPSHOT` by default and adds opt-in `TU_CONTEXT_RECOVERY=1` with safe recovery probing before `vk_device_set_lost()` |
+| `0016-single-gen-chip-pruning-cold-opt-zsr` | Adds `freedreno-tu-chips`, `freedreno-cold-opt`, and `freedreno-rmv` Meson options, splits `vk_physical_device_features` into a cold static lib, guards chip templates for `all`/`a6xx`/`a7xx`/`a8xx`, and adds a thread-safe opt-in `TU_ZSR` lazy-loader (4-arg `zsr_wrap_gipa` ABI) |
 
 ### `10-chip-support/`
 
@@ -95,6 +97,12 @@ machine-readable list. Each patch file names its author and source.
 | `0040-depth-only-varying-strip` | Emits empty FS VPC state when the FS never runs and links complete non-XFB depth-only pipelines against a temporary `noop_fs` |
 | `0041-early-z-without-lrz` | Allows `EARLY_Z_LATE_Z` without LRZ for depth-writing shaders with a safe declared depth direction |
 | `0042-mutable-swap-tiling` | Preserves `TILE6_3` tiling for mutable format lists sharing the base channel swap and single-plane 8/64/128-bit mutables without a format list |
+| `0043-depth-only-binning-vs-empty-fs` | Uses the binning vertex shader and an empty fragment shader for depth-only pipelines with no discard, alpha-to-coverage, depth/stencil/sample-mask export, or memory writes |
+| `0044-lrz-midpass-rearm-and-rmv-guard` | Re-arms LRZ on safe full-extent primary non-multiview mid-pass depth clears and guards RMV hooks behind `TU_DISABLE_RMV` |
+| `0045-ubwc-bgra8-2bpp-demotion` | Enables UBWC demotion on listed BGRA8 and 2-bpp formats on A740 without `MUTABLEEN` while keeping `r8g8_r16` excluded |
+| `0046-autotune-ccu-overdraw-and-replay` | Accounts for CCU cache hits during repeated overdraw and keeps `total_draw_call_bandwidth` scoped to the non-area fallback branch |
+| `0047-hot-annotations-and-sysmem-rp` | Caches `tu_cs` `cur` pointer during emission, reduces sysmem render-pass PM4/CPU overhead, and preserves the upper 32 bits of `iova` in `tu7_emit_bindless_base_addresses` |
+| `0048-cpu-record-hotpaths-inline-vfd-cs-alloc` | Inlines `VFD_INDEX_OFFSET` and `VFD_INSTANCE_START_OFFSET` on zero-offset `tu_CmdDrawIndexed`, inlines `tu_cs_alloc` fast-path, emits 1-set graphics descriptors directly, caches `ubwc_demotable` on `tu_image_view` with a monotonic device flag, and removes dead push/VB duplicates |
 
 ### `40-ir3-compiler/`
 
@@ -106,6 +114,7 @@ machine-readable list. Each patch file names its author and source.
 | `0004-2d-dispatch-tile-height` | 2D dispatches run in tiles that line up with compressed image blocks |
 | `0005-nir-structural-skip` | Skips provably no-op deref, variable, CF, phi, and loop passes in `ir3_optimize_loop()` with identical NIR ops and ISA |
 | `0006-ubo-loop-priority` | Promotes global-const and UBO ranges to constfile slots by loop and branch nesting tier |
+| `0007-a7xx-fs-wave64-and-defer-alloc` | Selects wave64 for high-input fragment shaders on A7xx by default (opt-in on A8xx via `TU_FS_WAVE64=1`) with release/acquire atomics and adds `TU_DEFER_WAVE_ALLOC_DIS` |
 
 ### `50-mesa-backports/`
 
