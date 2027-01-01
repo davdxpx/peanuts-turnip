@@ -1,0 +1,97 @@
+Subject: ir3: prioritize UBO and global-const loads in nested loops first
+SPDX-License-Identifier: GPL-3.0-only
+
+Allocates scarce constfile slots in four nesting tiers (nested loops, single
+loops, unconditional body, conditional branches) for both global-const and
+UBO range promotion.
+
+From quickfid/Drivers (GPL-3.0-only).
+
+---
+diff --git a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c b/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
+index 8157455..f4d7b07 100644
+--- a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
++++ b/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
+@@ -549,6 +549,26 @@ assign_offsets(struct ir3_ubo_analysis_state *state, unsigned start,
+    state->size = offset;
+ }
+ 
++static unsigned
++ubo_block_priority(const nir_block *block)
++{
++   unsigned loop_depth = 0;
++   unsigned if_depth = 0;
++   for (const nir_cf_node *node = block->cf_node.parent; node; node = node->parent) {
++      if (node->type == nir_cf_node_loop)
++         loop_depth++;
++      else if (node->type == nir_cf_node_if)
++         if_depth++;
++   }
++   if (loop_depth >= 2)
++      return 0;
++   if (loop_depth == 1)
++      return 1;
++   if (if_depth == 0)
++      return 2;
++   return 3;
++}
++
+ static uint32_t
+ const_align_vec4(struct ir3_compiler *compiler)
+ {
+@@ -590,15 +610,19 @@ ir3_nir_lower_const_global_loads(nir_shader *nir, struct ir3_shader_variant *v)
+    struct ir3_ubo_analysis_state state = {};
+    uint32_t upload_remaining = max_upload;
+ 
+-   nir_foreach_function (function, nir) {
+-      if (function->impl && !function->is_preamble) {
+-         nir_foreach_block (block, function->impl) {
+-            nir_foreach_instr (instr, block) {
+-               if (instr_is_load_const(instr) &&
+-                   ir3_def_is_rematerializable_for_preamble(nir_instr_as_intrinsic(instr)->src[0].ssa, NULL))
+-                  gather_ubo_ranges(nir, nir_instr_as_intrinsic(instr), &state,
+-                                    align_vec4,
+-                                    &upload_remaining);
++   for (unsigned prio = 0; prio < 4 && upload_remaining > 0; prio++) {
++      nir_foreach_function (function, nir) {
++         if (function->impl && !function->is_preamble) {
++            nir_foreach_block (block, function->impl) {
++               if (ubo_block_priority(block) != prio)
++                  continue;
++               nir_foreach_instr (instr, block) {
++                  if (instr_is_load_const(instr) &&
++                      ir3_def_is_rematerializable_for_preamble(nir_instr_as_intrinsic(instr)->src[0].ssa, NULL))
++                     gather_ubo_ranges(nir, nir_instr_as_intrinsic(instr), &state,
++                                       align_vec4,
++                                       &upload_remaining);
++               }
+             }
+          }
+       }
+@@ -673,14 +697,18 @@ ir3_nir_analyze_ubo_ranges(nir_shader *nir, struct ir3_shader_variant *v)
+    uint32_t upload_remaining = max_upload;
+    bool push_ubos = compiler->options.push_ubo_with_preamble;
+ 
+-   nir_foreach_function (function, nir) {
+-      if (function->impl && (!push_ubos || !function->is_preamble)) {
+-         nir_foreach_block (block, function->impl) {
+-            nir_foreach_instr (instr, block) {
+-               if (instr_is_load_ubo(instr))
+-                  gather_ubo_ranges(nir, nir_instr_as_intrinsic(instr), state,
+-                                    align_vec4,
+-                                    &upload_remaining);
++   for (unsigned prio = 0; prio < 4 && upload_remaining > 0; prio++) {
++      nir_foreach_function (function, nir) {
++         if (function->impl && (!push_ubos || !function->is_preamble)) {
++            nir_foreach_block (block, function->impl) {
++               if (ubo_block_priority(block) != prio)
++                  continue;
++               nir_foreach_instr (instr, block) {
++                  if (instr_is_load_ubo(instr))
++                     gather_ubo_ranges(nir, nir_instr_as_intrinsic(instr), state,
++                                       align_vec4,
++                                       &upload_remaining);
++               }
+             }
+          }
+       }

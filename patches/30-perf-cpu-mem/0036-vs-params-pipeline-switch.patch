@@ -1,0 +1,60 @@
+Subject: tu: skip redundant VS_PARAMS draw state emission across pipeline switches
+SPDX-License-Identifier: GPL-3.0-only
+
+When both previous and current vertex shaders have offset == 0 and VFD
+offsets match (non-indirect, TU_CMD_DIRTY_DRAW_STATE clear), skips sub_cs
+allocation and redundant CP_SET_DRAW_STATE emission.
+
+From quickfid/Drivers (GPL-3.0-only).
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 106785a1..8441c62 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9876,6 +9876,25 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+ {
+    uint32_t offset = vs_params_offset(cmd);
+ 
++   /* When both the previous and current VS use no driver-param shader consts
++    * (offset == 0), TU_DRAW_STATE_VS_PARAMS holds only VFD_INDEX_OFFSET and
++    * VFD_INSTANCE_START_OFFSET. Pipeline switches (TU_CMD_DIRTY_VS_PARAMS |
++    * TU_CMD_DIRTY_PROGRAM) do not clobber VFD regs or TU_DRAW_STATE_VS_PARAMS,
++    * so if TU_CMD_DIRTY_DRAW_STATE is clear and VFD offsets match, skip sub_cs
++    * allocation and redundant CP_SET_DRAW_STATE emission.
++    */
++   if (likely(offset == 0 && !indirect && !indirect_draw_cs) &&
++       !(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE) &&
++       !cmd->state.last_vs_params.empty &&
++       !cmd->state.last_vs_params.has_offset &&
++       !cmd->state.last_vs_params.indirect &&
++       cmd->state.vs_params.size != 0 &&
++       vertex_offset == cmd->state.last_vs_params.vertex_offset &&
++       first_instance == cmd->state.last_vs_params.first_instance) {
++      cmd->state.dirty &= ~TU_CMD_DIRTY_VS_PARAMS;
++      return;
++   }
++
+    const bool lower_draw_id = cmd->device->compiler->options.lower_draw_id;
+    const bool load_shader_consts_via_preamble =
+       cmd->device->physical_device->info->props.load_shader_consts_via_preamble;
+@@ -9985,6 +10004,7 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+    cmd->state.last_vs_params.sw_multiview = sw_multiview;
+    cmd->state.last_vs_params.indirect = indirect;
+    cmd->state.last_vs_params.empty = false;
++   cmd->state.last_vs_params.has_offset = offset != 0;
+ 
+    struct tu_cs_entry entry = tu_cs_end_sub_stream(&cmd->sub_cs, &cs);
+    cmd->state.vs_params = (struct tu_draw_state) {entry.bo->iova + entry.offset, entry.size / 4};
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index dacdfd3..4f582ea 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -303,6 +303,7 @@ struct tu_vs_params {
+    bool sw_multiview;
+    bool indirect;
+    bool empty;
++   bool has_offset;
+ };
+ 
+ struct tu_tess_params {

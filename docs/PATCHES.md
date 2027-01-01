@@ -5,7 +5,7 @@ What `peanuts-turnip` changes on top of the pinned Mesa commit
 is the one in `patches/series/*.series`; `patches/registry.json` has the
 machine-readable list. Each patch file names its author and source.
 
-## Active in `pn11`
+## Active in `pn12`
 
 ### `00-android-kgsl/`
 
@@ -77,6 +77,18 @@ machine-readable list. Each patch file names its author and source.
 | `0023-lrz-side-effects` | A draw with side effects and no depth write turns LRZ off for itself only |
 | `0024-ubwc-until-foreign-view` | Adreno 740: images that formats of any kind may view stay compressed until such a view is used |
 | `0025-merge-small-workgroups` | Adreno 740: compute shaders with small workgroups run several of them as one (`FD_DEV_FEATURES=merge_small_workgroups=0` turns it off) |
+| `0026-autotune-guards` | Guards preemption sample counts, duration underflows, `adaptive_average::get()` divide-by-zero, and null maps in the autotuner |
+| `0027-serialized-retained-nir` | Keeps retained pipeline-library LTO NIR serialized and hashes cached blake3 or raw bytes so libraries deserialize only on cache misses |
+| `0028-exact-safe-constlen` | Defers `safe_const_variant` compilation on complete pipelines until `ir3_trim_constlen()` selects stages |
+| `0029-fast-gmem-config` | Hoists layout-independent GMEM setup out of the layout loop and adds an O(1) single-subpass fast path |
+| `0030-vertex-input-format-lut` | Caches chip-independent `tu6_format_vtx()` lookups for standard `VkFormat` values (`< 256`) in a 1 KiB relaxed-atomic table |
+| `0031-dyn-state-copy-fast-skip` | Register-caches `src->set`, exits early when empty, and guards `vk_dynamic_graphics_state_copy()` blocks with half-word masks |
+| `0032-cs-cached-bo-fast-align` | Caches `cur_bo` and `cur_bo_map` in `tu_cs`, uses power-of-two alignment bitmasks, inlines sub-stream setup, and splits the cold reserve slow path |
+| `0033-direct-push-desc-writer` | Adds direct `tu_CmdPushDescriptorSetKHR` with inline bind and hoists descriptor writer dispatch while keeping UBWC demotion checks |
+| `0034-prebaked-init-hw` | Lazily pre-bakes the device-constant `tu_init_hw()` PM4 prefix once per device and replays it via `memcpy()` |
+| `0035-dynamic-tiling-cache` | Initializes dynamic framebuffer tiling only for the active `gmem_layout` with a 5.1 KiB thread-local cache |
+| `0036-vs-params-pipeline-switch` | Skips redundant VFD-only `TU_DRAW_STATE_VS_PARAMS` emission across pipeline switches when offsets match |
+| `0037-cpu-hotpath-elision` | Elides unchanged vertex buffer binds, empty optional stage draw states, inactive `tu6_const_size()` stages, and OFF-to-OFF `fs_params` updates |
 
 ### `40-ir3-compiler/`
 
@@ -86,6 +98,8 @@ machine-readable list. Each patch file names its author and source.
 | `0002-ir3-opt-max-iters-and-novs` | `IR3_OPT_MAX_ITERS`, `TU_NOVS_PREAMBLE` and the `--novs` build |
 | `0003-no-unused-safe-const` | Skips a second compile of vertex shaders that never use it |
 | `0004-2d-dispatch-tile-height` | 2D dispatches run in tiles that line up with compressed image blocks |
+| `0005-nir-structural-skip` | Skips provably no-op deref, variable, CF, phi, and loop passes in `ir3_optimize_loop()` with identical NIR ops and ISA |
+| `0006-ubo-loop-priority` | Promotes global-const and UBO ranges to constfile slots by loop and branch nesting tier |
 
 ### `50-mesa-backports/`
 
@@ -122,6 +136,10 @@ machine-readable list. Each patch file names its author and source.
 | `0029-mr46065-nir-tables` | `!46065` | About 0.7 MiB less in the library |
 | `0030-mr46706-tied-dst` | `!46706` | Right registers for reused atomic operands |
 | `0031-mr47454-sparse-images` | `!47454` | Sparse 2D images before Adreno 750 |
+| `0032-mr47819-null-set-layout` | `!47819` | Skips NULL set layouts in `tu_set_descriptor_buffer_offsets()` |
+| `0033-mr47886-weak-device-cache` | `!47886` | Uses weak references for the implicit device pipeline cache |
+| `0034-mr47741-kgsl-32bit-ib` | `!47741` | Keeps executable command streams below 4 GiB and fixes two sparse BO leaks |
+| `0035-mr47854-liveness-bitsets` | `!47854` | Contiguous interleaved liveness bitsets and fast-path sorted `qsort()` skip |
 
 Open merge requests can still change. I read their review threads before taking
 them and drop a patch from here once Mesa has it.

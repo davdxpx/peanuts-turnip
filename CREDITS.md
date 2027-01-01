@@ -17,7 +17,7 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
 - **Emma Anholt, Connor Abbott, Job Noorman, Rob Clark, Artem Peshkov, Birk
   Skyum, Sangeetha Pokala, Rishav Sanjay, utzcoz, rusmitkov, Hugo223, Ali
   Milhim, Enver Ikromov, Daniel Schürmann, Valentine Burley, Aras Pranckevicius,
-  sunshineinabox** - Authors of the other changes in
+  sunshineinabox, Vamsi Chitta, airidosas252** - Authors of the other changes in
   `patches/50-mesa-backports/`.
 - **Lakshman Chandu Kondreddy, Tupili Krishna Gowtham Reddy** (Qualcomm) -
   Adreno 845 and 850 device support.
@@ -29,11 +29,15 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
 - **`quickfid/Drivers` (GPL-3.0)** - Deep A730/A7xx/A8xx Turnip patch series,
   upstream Mesa MR curation (including MR `!37924`, `!43714`, `!45752`,
   `!46556`, `!46706`, `!47185`, `!47224`, `!47371`, `!47479`, `!47572`,
-  `!47634`, `!47665`, `!47680`, `!47708`, `!47716`, `!47732`, `!47740`),
+  `!47634`, `!47665`, `!47680`, `!47708`, `!47716`, `!47732`, `!47740`,
+  `!47741`, `!47819`, `!47854`, `!47886`),
   lock-free KGSL retired timestamp caching, context-only
   `TU_A730_PWR_CONSTRAINT=2`, targeted 64 KiB command-stream sizing, and
-  PGO flush CFG-preservation work, and most ideas behind the CPU patches
-  `0016` to `0021`.
+  PGO flush CFG-preservation work, most ideas behind the CPU patches
+  `0016` to `0021`, and the `pn12` CPU encoder, command-stream, descriptor,
+  tiling cache, structural NIR skip, UBO loop priority, and autotune guard
+  improvements (also carrying `xlulx`'s serialized retained NIR design from
+  DD-Turnip).
 - **`MrPurple666/purple-turnip`** - Unified multi-generation A6xx/A7xx/A8xx
   AdrenoTools packaging and broad game compatibility tracking.
 - **`K11MCH1/AdrenoToolsDrivers`** - AdrenoTools release conventions, A710/A720

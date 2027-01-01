@@ -1463,6 +1463,312 @@
       "summary": "Adreno 740: compute shaders with small workgroups run several of them as one."
     },
     {
+      "id": "mr47819-null-set-layout",
+      "path": "50-mesa-backports/0032-mr47819-null-set-layout.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47819",
+      "risk": "low",
+      "summary": "Skips NULL set layouts in tu_set_descriptor_buffer_offsets() for independent layouts."
+    },
+    {
+      "id": "mr47886-weak-device-cache",
+      "path": "50-mesa-backports/0033-mr47886-weak-device-cache.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47886",
+      "risk": "low",
+      "summary": "Uses weak references for the implicit device pipeline cache so destroyed shaders free memory."
+    },
+    {
+      "id": "mr47741-kgsl-32bit-ib",
+      "path": "50-mesa-backports/0034-mr47741-kgsl-32bit-ib.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47741",
+      "risk": "medium",
+      "summary": "Keeps executable command streams and visibility streams below 4 GiB and fixes sparse BO error leaks."
+    },
+    {
+      "id": "autotune-guards",
+      "path": "30-perf-cpu-mem/0026-autotune-guards.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Guards preemption sample counts, duration underflows, adaptive_average divide-by-zero, and null maps."
+    },
+    {
+      "id": "mr47854-liveness-bitsets",
+      "path": "50-mesa-backports/0035-mr47854-liveness-bitsets.patch",
+      "category": "50-mesa-backports",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "MR !47854",
+      "risk": "low",
+      "summary": "Allocates interleaved liveness bitsets contiguously and skips sorted qsort() calls."
+    },
+    {
+      "id": "nir-structural-skip",
+      "path": "40-ir3-compiler/0005-nir-structural-skip.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Skips provably no-op deref, variable, CF, phi, and loop passes in ir3_optimize_loop()."
+    },
+    {
+      "id": "serialized-retained-nir",
+      "path": "30-perf-cpu-mem/0027-serialized-retained-nir.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "medium",
+      "summary": "Keeps retained pipeline-library LTO NIR serialized and hashes cached blake3 or raw bytes."
+    },
+    {
+      "id": "exact-safe-constlen",
+      "path": "30-perf-cpu-mem/0028-exact-safe-constlen.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "medium",
+      "summary": "Defers safe_const_variant compilation until ir3_trim_constlen() selects stages on complete pipelines."
+    },
+    {
+      "id": "fast-gmem-config",
+      "path": "30-perf-cpu-mem/0029-fast-gmem-config.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Hoists layout-independent GMEM config setup and adds an O(1) single-subpass fast path."
+    },
+    {
+      "id": "vertex-input-format-lut",
+      "path": "30-perf-cpu-mem/0030-vertex-input-format-lut.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Caches chip-independent tu6_format_vtx() lookups for standard VkFormat (< 256) in a 1 KiB table."
+    },
+    {
+      "id": "dyn-state-copy-fast-skip",
+      "path": "30-perf-cpu-mem/0031-dyn-state-copy-fast-skip.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Register-caches src->set and adds empty-bitset exit and half-word masks to vk_dynamic_graphics_state_copy()."
+    },
+    {
+      "id": "cs-cached-bo-fast-align",
+      "path": "30-perf-cpu-mem/0032-cs-cached-bo-fast-align.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "medium",
+      "summary": "Caches cur_bo and cur_bo_map in tu_cs, uses power-of-two align fast paths, and splits reserve_space_slow()."
+    },
+    {
+      "id": "direct-push-desc-writer",
+      "path": "30-perf-cpu-mem/0033-direct-push-desc-writer.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "medium",
+      "summary": "Direct tu_CmdPushDescriptorSetKHR with inline bind and hoisted descriptor writer keeping UBWC demotion."
+    },
+    {
+      "id": "prebaked-init-hw",
+      "path": "30-perf-cpu-mem/0034-prebaked-init-hw.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "medium",
+      "summary": "Lazily pre-bakes the device-constant tu_init_hw() PM4 prefix once per device and replays via memcpy()."
+    },
+    {
+      "id": "dynamic-tiling-cache",
+      "path": "30-perf-cpu-mem/0035-dynamic-tiling-cache.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "medium",
+      "summary": "Defers dynamic framebuffer tiling init to the active layout with a 5.1 KiB TLS cache and per-layout divisors."
+    },
+    {
+      "id": "vs-params-pipeline-switch",
+      "path": "30-perf-cpu-mem/0036-vs-params-pipeline-switch.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Skips redundant VFD-only TU_DRAW_STATE_VS_PARAMS emission across pipeline switches."
+    },
+    {
+      "id": "cpu-hotpath-elision",
+      "path": "30-perf-cpu-mem/0037-cpu-hotpath-elision.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "medium",
+      "summary": "Elides unchanged vertex buffer binds, empty optional stages, inactive const sizes, and OFF-to-OFF fs_params."
+    },
+    {
+      "id": "ubo-loop-priority",
+      "path": "40-ir3-compiler/0006-ubo-loop-priority.patch",
+      "category": "40-ir3-compiler",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers",
+      "risk": "low",
+      "summary": "Prioritizes global-const and UBO constfile promotion by loop and branch nesting tier."
+    },
+    {
       "id": "mesa-mr-43714-sysmem-resolve-skip",
       "path": null,
       "category": "30-perf-cpu-mem",

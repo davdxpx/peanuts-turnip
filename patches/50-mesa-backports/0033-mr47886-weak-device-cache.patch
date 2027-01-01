@@ -1,0 +1,23 @@
+Subject: tu: use weak references for implicit device pipeline cache
+SPDX-License-Identifier: MIT
+
+Avoid pinning destroyed shader objects in the implicit device pipeline cache
+until vkDestroyDevice(). Part 1/2 is already in 0008-mr47572-pipeline-memory.
+
+Backport from Mesa (open merge request !47886 (part 2/2), via quickfid/Drivers).
+Author: Artem Peshkov, airidosas252
+
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 07c3722..3b7da54 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3191,7 +3191,7 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+ 
+    struct tu6_global *global = NULL;
+    uint32_t global_size = sizeof(struct tu6_global);
+-   struct vk_pipeline_cache_create_info pcc_info = { };
++   struct vk_pipeline_cache_create_info pcc_info = { .weak_ref = true };
+ 
+    for (unsigned i = 0; i < pCreateInfo->queueCreateInfoCount; i++) {
+       const VkDeviceQueueCreateInfo *queue_create =

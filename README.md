@@ -10,14 +10,14 @@ Peanuts Native.
 | --- | --- | --- | --- | --- | --- |
 | `universal` | Adreno 6xx / 7xx / 8xx, every arm64 CPU | 31 | `-march=armv8-a` | Full LTO / off | `patches/series/universal.series` |
 | `a6xx-opt` | Adreno 6xx (612-690) | 31 | `-march=armv8.2-a -mtune=cortex-x1` | Full LTO / off | `patches/series/a6xx-a7xx.series` |
-| `a7xx-opt` | Adreno 7xx (720-753) | 31 | `-march=armv8.4-a+fp16+dotprod+i8mm -mtune=cortex-x3` | Full LTO / off (`--novs`) | `patches/series/a7xx.series` |
+| `a7xx-opt` | Adreno 7xx (720-753) | 31 | `-march=armv8.4-a+fp16+dotprod+i8mm -mtune=cortex-x3` | Full LTO / off | `patches/series/a7xx.series` |
 | `a7xx-pgo` | Adreno 7xx (725-753) | 31 | `-march=armv8.4-a+fp16+dotprod+i8mm -mtune=cortex-x3` | Full LTO / use (`a7xx-pgo`, `a7xx-pgo-novs`) | `patches/series/a7xx.series` |
 | `a8xx-gen8` | Adreno 8xx (810-850) | 34 | `-march=armv8.6-a+fp16+dotprod -mtune=cortex-x4` (no SVE/SVE2) | Full LTO / off | `patches/series/a8xx.series` |
 
 ## State
 
-27.0.0-pn11, 86 patches, checked on an AYN Thor (Adreno 740, system driver
-V@0676, kernel 5.15). No release yet.
+27.0.0-pn12, 104 patches (`a8xx.series`: 102), checked on an AYN Thor (Adreno
+740, system driver V@0676, kernel 5.15). No release yet.
 
 In `turnip-voot2`, both `pn8` and `pn9` showed intermittent bright white
 diagonal streaks and dotted particle/ribbon corruption across Kokiri Forest;
@@ -134,6 +134,23 @@ conformance passed 18 of 18 on repeat (`mem.leak_10k`: 0 B after an initial
 pass / 21 fail, all `VK_ERROR_EXTENSION_NOT_PRESENT`) matched `pn10`. See
 [docs/validation/pn11.md](docs/validation/pn11.md).
 
+pn12 is pn11 with 18 new patches (4 upstream Mesa stability/memory backports,
+4 autotuner guards, 9 CPU recording hotpath optimizations preserving UBWC
+demotion, and 4 ir3/NIR/cache compile optimizations), short HUD-safe driver
+names (`Peanuts-T12-univ` / `Peanuts-T12-a7xx`), unwind-table trimming, and
+`a7xx-opt` built without `--novs` (eliminating the `pn11` vertex-bound
+regression). On the Thor (`turnip-pn12-lab`), `record_bench` whole-frame time
+dropped from 2999.5 us (16.567 M insns) to 2612.3 us (13.589 M insns, -12.9%
+time / -18.0% insns vs `pn11`), `ubwc_probe` reported 0 of 921,600 wrong texels
+and `groups_check` passed 81/81 on all 10 checked cases for both `universal`
+and `a7xx-opt`. Both cold (`0 B`) and warm (`30,338,741 B`, 1423 shaders)
+Ocarina of Time cache runs on `a7xx-opt` rendered cleanly with lower
+`push descriptors` (0.85 / 0.88 ms vs 1.07 / 1.02 ms on `pn11`), conformance
+passed 18 of 18 (`mem.leak_10k`: 0 B), and all four Khronos CTS suites passed
+on `universal` (`image` 10734/0, `disp` 3450/0, `sgfx` 5250/0, `compute`
+8277/21 `VK_ERROR_EXTENSION_NOT_PRESENT`, 0 crashes). See
+[docs/validation/pn12.md](docs/validation/pn12.md).
+
 Against Qualcomm's driver on the Thor (V@0676), 2026-12-30, two runs each, every
 start at a GPU temperature of 50 to 56 degrees, pictures compared:
 
@@ -205,7 +222,7 @@ See [`config/mesa.lock.json`](config/mesa.lock.json):
 - [`docs/PGO.md`](docs/PGO.md) - `a7xx-pgo` trace collection, merging, rebuild, and A/B validation.
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) - Known A6xx/A7xx/A8xx issues, env overrides, and fixes.
 - [`docs/RELEASE.md`](docs/RELEASE.md) - Pre-release gates, manifest layout, and tagging checklist.
-- [docs/validation/README.md](docs/validation/README.md) - Per-version measurements, correctness checks, tester runs, and open regressions from pn1 to pn10.
+- [docs/validation/README.md](docs/validation/README.md) - Per-version measurements, correctness checks, tester runs, and open regressions from pn1 to pn12.
 
 ## Quick Start
 

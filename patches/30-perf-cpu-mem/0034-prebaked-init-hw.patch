@@ -1,0 +1,121 @@
+Subject: tu: lazily pre-bake device-constant tu_init_hw command block
+SPDX-License-Identifier: MIT
+
+Records the device-constant PM4 prefix of tu_init_hw() once per device via
+a 3-state atomic and replays it with memcpy() on subsequent primary growing
+command buffers. Cold capture is split out of line.
+
+From quickfid/Drivers.
+Author: Turnip A730
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 97563ac..106785a1 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -2666,11 +2666,28 @@ tu_init_hw_rp(struct tu_cs *cs)
+ TU_GENX(tu_init_hw_rp);
+ 
+ template <chip CHIP>
+-static void
+-tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
++static void __attribute__((cold, noinline))
++tu_init_hw_emit_static_cold(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
++                            bool can_use_template, uint32_t tmpl_state)
+ {
+    struct tu_device *dev = cmd->device;
+-   const struct tu_physical_device *phys_dev = dev->physical_device;
++   bool recording = false;
++   uint32_t *saved_start = NULL;
++   uint32_t *saved_end = NULL;
++   if (can_use_template && tmpl_state == 0u) {
++      uint32_t expected = 0u;
++      if (__atomic_compare_exchange_n(&dev->init_hw_template_state, &expected, 1u,
++                                      false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
++         tu_cs_reserve(cs, ARRAY_SIZE(dev->init_hw_template));
++         if (cs->status == VK_SUCCESS) {
++            recording = true;
++            saved_start = cs->cur;
++            saved_end = cs->end;
++         } else {
++            __atomic_store_n(&dev->init_hw_template_state, 0u, __ATOMIC_RELEASE);
++         }
++      }
++   }
+ 
+    if (CHIP == A6XX) {
+       tu_emit_event_write<CHIP>(cmd, cs, FD_CACHE_INVALIDATE);
+@@ -2716,6 +2733,55 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+ 
+    tu_disable_draw_states(cmd, cs);
+ 
++   if (recording) {
++      if (cs->status == VK_SUCCESS && cs->end == saved_end && cs->cur > saved_start) {
++         const size_t dwords = static_cast<size_t>(cs->cur - saved_start);
++         if (dwords <= ARRAY_SIZE(dev->init_hw_template)) {
++            memcpy(dev->init_hw_template, saved_start, dwords * sizeof(uint32_t));
++            dev->init_hw_template_dwords = static_cast<uint32_t>(dwords);
++            __atomic_store_n(&dev->init_hw_template_state, 2u, __ATOMIC_RELEASE);
++         } else {
++            __atomic_store_n(&dev->init_hw_template_state, 3u, __ATOMIC_RELEASE);
++         }
++      } else {
++         __atomic_store_n(&dev->init_hw_template_state, 0u, __ATOMIC_RELEASE);
++      }
++   }
++}
++
++template <chip CHIP>
++static void
++tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
++{
++   struct tu_device *dev = cmd->device;
++   const struct tu_physical_device *phys_dev = dev->physical_device;
++
++#if !TU_BREADCRUMBS_ENABLED
++   const bool can_use_template =
++      cs->mode == TU_CS_MODE_GROW &&
++      !dev->dbg_cmdbuf_stomp_cs &&
++      !TU_DEBUG(SYNCDRAW);
++#else
++   const bool can_use_template = false;
++#endif
++   const uint32_t tmpl_state = can_use_template
++      ? __atomic_load_n(&dev->init_hw_template_state, __ATOMIC_ACQUIRE)
++      : 3u;
++   if (likely(tmpl_state == 2u)) {
++      const uint32_t dwords = dev->init_hw_template_dwords;
++      tu_cs_reserve(cs, dwords);
++      if (likely(cs->status == VK_SUCCESS)) {
++         memcpy(cs->cur, dev->init_hw_template, dwords * sizeof(uint32_t));
++         cs->cur += dwords;
++      }
++      cmd->state.cache.pending_flush_bits &=
++         ~(TU_CMD_FLAG_WAIT_FOR_IDLE | TU_CMD_FLAG_CACHE_INVALIDATE);
++      cmd->state.ccu_state = TU_CMD_CCU_SYSMEM;
++      cmd->state.dirty |= TU_CMD_DIRTY_DRAW_STATE;
++   } else {
++      tu_init_hw_emit_static_cold<CHIP>(cmd, cs, can_use_template, tmpl_state);
++   }
++
+    if (FD_QUIRK(phys_dev->info, QCTDD09112208_cmdbuf_start_cs)) {
+       tu_cs_reserve(cs, 3 + 4);
+       tu_cs_emit_pkt7(cs, CP_COND_REG_EXEC, 2);
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index d843a8e..0f54080 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -513,6 +513,13 @@ struct tu_device
+     */
+    bool long_fs_used;
+ 
++   /* Lazily pre-baked static PM4 packet block for tu_init_hw().
++    * state: 0 = uninit, 1 = recording, 2 = ready, 3 = disabled.
++    */
++   uint32_t init_hw_template_state;
++   uint32_t init_hw_template_dwords;
++   uint32_t init_hw_template[384];
++
+    struct fd_rd_output rd_output;
+ 
+    /* This is an internal queue for mapping/unmapping non-sparse BOs */

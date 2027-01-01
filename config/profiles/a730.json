@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "profile": "a730",
   "generation": "a7xx",
-  "displayName": "Adreno 730 / 710-735 Class",
-  "chipIds": ["0x07010000", "0x43020000", "0x43020100", "0x07030002", "0x07030001", "0x43030b00"],
-  "chips": ["710", "720", "722", "725", "730", "732", "735"],
+  "displayName": "Adreno 730 / 725-735 Class",
+  "chipIds": ["0x07030002", "0x07030001", "0x43030b00"],
+  "chips": ["725", "730", "732", "735"],
   "minApi": 31,
   "recommendedTargets": ["a7xx-pgo", "a7xx-opt", "universal"],
   "env": {
@@ -14,20 +14,14 @@
     "TU_OQ_WFI": "0",
     "TU_UBO_SUBVEC4_LDC": "1"
   },
-  "smallGmemOverrides": {
-    "chips": ["710", "720", "722"],
-    "TU_DEBUG": "noconform,sysmem",
-    "FD_DEV_FEATURES": "",
-    "notes": "Small-GMEM parts (A710, A720, A722) default to sysmem rendering to avoid tile thrashing and bandwidth stalls on multi-target passes."
-  },
   "invariants": {
     "timestampPeriodNs": 52.083332,
     "allowFragmentIr3SchedLowerLive": false,
     "disallowedMesaCommits": ["c5ef4bdfab"]
   },
   "notes": [
-    "Covers Snapdragon 8 Gen 1 (Adreno 730) and sibling A710-A735 parts.",
-    "Small-GMEM sysmem default applies specifically to A710, A720, and A722.",
+    "Covers Snapdragon 8 Gen 1 (Adreno 730) and sibling A725-A735 parts.",
+    "A710, A720, and A722 are covered by config/profiles/a710-a722.json.",
     "Do not use Mesa commit c5ef4bdfab (blacklisted on Adreno 7xx by Peanuts Native).",
     "Do not enable fragment-stage TU_IR3_SCHED_LOWER_LIVE."
   ]

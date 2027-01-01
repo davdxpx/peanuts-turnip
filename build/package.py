@@ -32,7 +32,7 @@ MAX_META_BYTES = 4096
 MAX_NAME_LEN = 64
 DETERMINISTIC_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 DEFAULT_LICENSE = "GPL-3.0-only"
-DEFAULT_DRIVER_VERSION = "27.0.0-pn11"
+DEFAULT_DRIVER_VERSION = "27.0.0-pn12"
 
 TARGET_ALIASES = {
     "a6xx-opt": ("a6xx-opt", "standard-a6xx-a7xx"),
@@ -78,14 +78,32 @@ def sha256_file(path: Path) -> str:
 
 
 def build_meta_name(target: dict, version: str, pgo_mode: str, novs: bool) -> str:
-    """Create a DriverZip-safe meta.json name (<= 64 chars)."""
-    suffix = ""
-    if novs:
-        suffix += "-novs"
-    if pgo_mode != "off":
-        suffix += f"-pgo-{pgo_mode}"
-    candidate = f"Peanuts-Turnip-{target['shortName']}{suffix}-{version}"
-    # Keep within AdrenoTools / DriverZip 64-char limit cleanly.
+    """Create a DriverZip-safe, HUD-safe meta.json name (<= 18 chars when possible)."""
+    import re
+
+    short_tags = {
+        "universal": "univ",
+        "a6xx-opt": "a6xx",
+        "a7xx-opt": "a7xx",
+        "a7xx-pgo": "7pgo",
+        "a8xx-gen8": "a8xx",
+    }
+    m = re.search(r"-pn(\d+)", version)
+    t_ver = f"T{m.group(1)}" if m else version
+    tid = target["id"]
+    if tid == "a7xx-opt" and novs:
+        tag = "7nv"
+    elif tid == "a7xx-opt" and pgo_mode == "use":
+        tag = "7pgo"
+    else:
+        tag = short_tags.get(tid, target["shortName"])
+        if novs:
+            tag += "n"
+        if pgo_mode == "gen":
+            tag += "g"
+        elif pgo_mode == "use" and tag != "7pgo":
+            tag += "p"
+    candidate = f"Peanuts-{t_ver}-{tag}"
     if len(candidate) > MAX_NAME_LEN:
         candidate = candidate[:MAX_NAME_LEN].rstrip("-._")
     return candidate

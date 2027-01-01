@@ -1,0 +1,157 @@
+Subject: tu/autotune: guard sample count, duration underflows, and null maps
+SPDX-License-Identifier: GPL-3.0-only
+
+Four correctness guards extracted from quickfid/Drivers a730/0065: return
+std::nullopt when samples_end < samples_start on preemption, guard unsigned
+underflows in get_rp_duration() and get_max_tile_duration(), guard
+adaptive_average::get() against divide-by-zero, and check map/iova before
+writing autotune records.
+
+From quickfid/Drivers (GPL-3.0-only).
+
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 323dcaf..6ddc722 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -587,12 +587,21 @@ struct tu_autotune::rp_entry {
+       return !sysmem && device->physical_device->info->props.has_event_write_sample_count;
+    }
+ 
+-   uint64_t get_samples_passed()
++   bool has_gpu_data() const
++   {
++      return map != nullptr;
++   }
++
++   std::optional<uint64_t> get_samples_passed()
+    {
+       assert(config.test(metric_flag::SAMPLES));
++      if (unlikely(!map))
++         return std::nullopt;
+       rp_gpu_data &gpu = get_gpu_data();
+       if (samples_per_tile())
+-         return gpu.samples_accum;
++         return static_cast<uint64_t>(gpu.samples_accum);
++      if (unlikely(gpu.samples_end < gpu.samples_start))
++         return std::nullopt;
+       return gpu.samples_end - gpu.samples_start;
+    }
+ 
+@@ -662,8 +671,13 @@ struct tu_autotune::rp_entry {
+    uint64_t get_rp_duration()
+    {
+       assert(config.test(metric_flag::TS));
++      if (unlikely(!map))
++         return 0;
+       rp_gpu_data &gpu = get_gpu_data();
+-      return (gpu.ts_end - gpu.ts_start) + (gpu.ts_binning_end - gpu.ts_binning_start);
++      uint64_t dur = (gpu.ts_end > gpu.ts_start) ? (gpu.ts_end - gpu.ts_start) : 0;
++      if (gpu.ts_binning_end > gpu.ts_binning_start)
++         dur += (gpu.ts_binning_end - gpu.ts_binning_start);
++      return dur;
+    }
+ 
+    /* The amount of cycles spent in the longest tile. This is used to calculate the average draw duration for
+@@ -672,10 +686,13 @@ struct tu_autotune::rp_entry {
+    uint64_t get_max_tile_duration()
+    {
+       assert(config.test(metric_flag::TS_TILE));
++      if (unlikely(!map))
++         return 0;
+       uint64_t max_duration = 0;
+       for (uint32_t i = 0; i < tile_count; i++) {
+          tile_gpu_data &tile = get_tile_gpu_data(i);
+-         max_duration = MAX2(max_duration, tile.ts_end - tile.ts_start);
++         if (tile.ts_end > tile.ts_start)
++            max_duration = MAX2(max_duration, tile.ts_end - tile.ts_start);
+       }
+       return max_duration;
+    }
+@@ -692,21 +709,24 @@ struct tu_autotune::rp_entry {
+ 
+    void emit_binning_start(struct tu_cs *cs)
+    {
+-      assert(map && bo.iova);
++      if (unlikely(!map || !bo.iova))
++         return;
+       if (config.test(metric_flag::TS))
+          emit_metric_timestamp(cs, bo.iova + offsetof(rp_gpu_data, ts_binning_start));
+    }
+ 
+    void emit_binning_end(struct tu_cs *cs)
+    {
+-      assert(map && bo.iova);
++      if (unlikely(!map || !bo.iova))
++         return;
+       if (config.test(metric_flag::TS))
+          emit_metric_timestamp(cs, bo.iova + offsetof(rp_gpu_data, ts_binning_end));
+    }
+ 
+    void emit_rp_start(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    {
+-      assert(map && bo.iova);
++      if (unlikely(!map || !bo.iova))
++         return;
+       uint64_t bo_iova = bo.iova;
+       if (config.test(metric_flag::SAMPLES)) {
+          if (samples_per_tile())
+@@ -721,7 +741,8 @@ struct tu_autotune::rp_entry {
+ 
+    void emit_rp_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    {
+-      assert(map && bo.iova);
++      if (unlikely(!map || !bo.iova))
++         return;
+       uint64_t bo_iova = bo.iova;
+       if (config.test(metric_flag::SAMPLES) && !samples_per_tile())
+          emit_metric_samples_end(cmd, cs, bo_iova + offsetof(rp_gpu_data, samples_start),
+@@ -733,7 +754,8 @@ struct tu_autotune::rp_entry {
+ 
+    void emit_tile_start(struct tu_cmd_buffer *cmd, struct tu_cs *cs, uint32_t tile_index)
+    {
+-      assert(map && bo.iova);
++      if (unlikely(!map || !bo.iova))
++         return;
+       assert(!sysmem);
+       assert(tile_index < tile_count);
+       if (config.test(metric_flag::SAMPLES) && samples_per_tile())
+@@ -745,7 +767,8 @@ struct tu_autotune::rp_entry {
+ 
+    void emit_tile_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs, uint32_t tile_index)
+    {
+-      assert(map && bo.iova);
++      if (unlikely(!map || !bo.iova))
++         return;
+       assert(!sysmem);
+       assert(tile_index < tile_count);
+       if (config.test(metric_flag::SAMPLES) && samples_per_tile())
+@@ -1004,6 +1027,8 @@ template <typename T = double> class adaptive_average {
+       /* Use fast if it's close to slow (normal variation).
+        * Use slow if fast deviates too much (likely a spike).
+        */
++      if (unlikely(s <= 0.0))
++         return f;
+       double deviation = std::abs(f - s) / s;
+       return (deviation < deviationThreshold) ? f : s + (f - s) * deviationThreshold;
+    }
+@@ -1460,12 +1485,17 @@ struct tu_autotune::rp_history {
+ 
+    void process(rp_entry &entry, tu_autotune &at)
+    {
++      if (unlikely(!entry.has_gpu_data()))
++         return;
++
+       /* We use entry config to know what metrics it has, autotune config to know what algorithms are enabled. */
+       config_t entry_config = entry.config;
+       config_t at_config = at.active_config.load();
+ 
+-      if (entry_config.test(metric_flag::SAMPLES) && at_config.is_enabled(algorithm::BANDWIDTH))
+-         bandwidth.update(entry.get_samples_passed());
++      if (entry_config.test(metric_flag::SAMPLES) && at_config.is_enabled(algorithm::BANDWIDTH)) {
++         if (auto samples = entry.get_samples_passed())
++            bandwidth.update(static_cast<uint32_t>(MIN2(*samples, static_cast<uint64_t>(UINT32_MAX))));
++      }
+       if (entry_config.test(metric_flag::TS)) {
+          if (entry.sysmem) {
+             uint64_t rp_duration = entry.get_rp_duration();

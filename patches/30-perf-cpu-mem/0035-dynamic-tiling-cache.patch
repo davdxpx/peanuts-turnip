@@ -1,0 +1,241 @@
+Subject: tu: defer dynamic tiling config to active layout with TLS cache
+SPDX-License-Identifier: MIT
+
+Initializes dynamic framebuffer tiling only for the selected gmem_layout
+using a 5.1 KiB thread-local 8x2-way cache keyed on device ID and the six
+tiling parameters. Static framebuffers remain eagerly initialized.
+
+From quickfid/Drivers.
+Author: Turnip A730
+
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 14efedd..0019cbe 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3142,6 +3142,9 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    device->instance = physical_device->instance;
+    device->physical_device = physical_device;
+    device->device_idx = device->physical_device->device_count++;
++   static uint64_t g_tu_tiling_cache_gen_id = 0;
++   device->tiling_cache_gen_id =
++      __atomic_add_fetch(&g_tu_tiling_cache_gen_id, 1ull, __ATOMIC_RELAXED);
+    device->vm_bind_fence_fd = -1;
+ 
+    result = tu_drm_device_init(device);
+@@ -4664,7 +4667,12 @@ tu_setup_dynamic_framebuffer(struct tu_cmd_buffer *cmd_buffer,
+          view->image->max_tile_h_constraint_fdm;
+    }
+ 
+-   tu_framebuffer_init_tiling_config(framebuffer, cmd_buffer->device, pass);
++   /* Defer tiling config initialization to tu_framebuffer_get_tiling_config()
++    * once tu_choose_gmem_layout() has selected the single gmem_layout needed.
++    * Dynamic framebuffers are command-buffer private (single-threaded).
++    */
++   memset(framebuffer->initd_divisor, 0, sizeof(framebuffer->initd_divisor));
++   framebuffer->initd_layout_mask = 0;
+ }
+ 
+ VkResult
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index 0f54080..353ca69 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -520,6 +520,9 @@ struct tu_device
+    uint32_t init_hw_template_dwords;
+    uint32_t init_hw_template[384];
+ 
++   /* Process-unique monotonic ID for thread-local tiling config cache keying. */
++   uint64_t tiling_cache_gen_id;
++
+    struct fd_rd_output rd_output;
+ 
+    /* This is an internal queue for mapping/unmapping non-sparse BOs */
+@@ -634,7 +637,8 @@ struct tu_framebuffer
+ 
+    uint32_t max_tile_w_constraint;
+    uint32_t max_tile_h_constraint;
+-   uint32_t initd_divisor; /* The tile divisors up to this have been initialized, for lazy init. */
++   uint8_t initd_divisor[TU_GMEM_LAYOUT_COUNT]; /* Per-layout initialized tile divisor. */
++   uint8_t initd_layout_mask; /* Bitmask of base gmem_layouts initialized for divisor 1. */
+    struct tu_tiling_config tiling[TU_GMEM_LAYOUT_COUNT * TU_GMEM_LAYOUT_DIVISOR_MAX];
+ 
+    uint32_t attachment_count;
+diff --git a/src/freedreno/vulkan/tu_util.cc b/src/freedreno/vulkan/tu_util.cc
+index aa11946..a602347 100644
+--- a/src/freedreno/vulkan/tu_util.cc
++++ b/src/freedreno/vulkan/tu_util.cc
+@@ -542,7 +542,144 @@ tu_framebuffer_init_tiling_config(struct tu_framebuffer *fb,
+       }
+    }
+ 
+-   fb->initd_divisor = 1;
++   for (unsigned i = 0; i < TU_GMEM_LAYOUT_COUNT; i++)
++      fb->initd_divisor[i] = 1;
++   fb->initd_layout_mask = (1u << TU_GMEM_LAYOUT_COUNT) - 1u;
++}
++
++struct tu_tiling_cache_key {
++   uint64_t dev_gen_id;
++   uint32_t width;
++   uint32_t height;
++   uint32_t layers;
++   uint32_t tile_align_w;
++   uint32_t min_cpp;
++   uint32_t gmem_pixels;
++};
++static_assert(sizeof(struct tu_tiling_cache_key) == 32,
++              "tu_tiling_cache_key must be 32 bytes with zero padding");
++
++struct tu_tiling_cached_val {
++   VkExtent2D tile0;
++   bool possible;
++   struct tu_vsc_config vsc;
++};
++
++struct tu_tiling_cache_entry {
++   struct tu_tiling_cache_key key;
++   struct tu_tiling_cached_val val;
++};
++
++struct tu_tiling_cache_set {
++   struct tu_tiling_cache_entry ways[2];
++   uint8_t lru;
++};
++
++/* 8 sets x 2 ways = 16 slots (~5.1 KiB total, fits cleanly inside L1D). */
++static thread_local struct tu_tiling_cache_set tls_tiling_cache[8];
++
++static inline uint32_t
++tu_tiling_cache_hash(const struct tu_tiling_cache_key *k)
++{
++   uint64_t h = k->dev_gen_id * 0x9e3779b97f4a7c15ull;
++   h ^= (static_cast<uint64_t>(k->width) << 32) | k->height;
++   h *= 0xbf58476d1ce4e5b9ull;
++   h ^= (static_cast<uint64_t>(k->gmem_pixels) << 32) |
++        (k->layers ^ (k->tile_align_w << 12) ^ (k->min_cpp << 24));
++   h ^= h >> 33;
++   return static_cast<uint32_t>(h);
++}
++
++static inline bool
++tu_tiling_key_eq(const struct tu_tiling_cache_key *a,
++                 const struct tu_tiling_cache_key *b)
++{
++   return a->dev_gen_id == b->dev_gen_id &&
++          a->width == b->width &&
++          a->height == b->height &&
++          a->gmem_pixels == b->gmem_pixels &&
++          a->layers == b->layers &&
++          a->tile_align_w == b->tile_align_w &&
++          a->min_cpp == b->min_cpp;
++}
++
++static void __attribute__((cold, noinline))
++tu_framebuffer_init_single_layout_miss(struct tu_framebuffer *fb,
++                                       const struct tu_device *device,
++                                       const struct tu_render_pass *pass,
++                                       int gmem_layout,
++                                       struct tu_tiling_cache_set *set,
++                                       const struct tu_tiling_cache_key *key)
++{
++   struct tu_tiling_config *tiling = &fb->tiling[gmem_layout];
++   tu_tiling_config_update_tile_layout(fb, device, pass,
++                                       static_cast<enum tu_gmem_layout>(gmem_layout));
++   if (tiling->possible) {
++      struct tu_vsc_config *vsc = &tiling->vsc;
++      tu_tiling_config_update_pipe_layout(vsc, device, pass->has_fdm);
++      tu_tiling_config_update_pipes(vsc, device);
++      tu_tiling_config_update_binning(vsc, device);
++
++      if (unlikely(pass->has_fdm)) {
++         struct tu_vsc_config *fdm_offset_vsc = &tiling->fdm_offset_vsc;
++         fdm_offset_vsc->tile_count = (VkExtent2D) {
++            vsc->tile_count.width + 1, vsc->tile_count.height + 1
++         };
++         tu_tiling_config_update_pipe_layout(fdm_offset_vsc, device, true);
++         tu_tiling_config_update_pipes(fdm_offset_vsc, device);
++         tu_tiling_config_update_binning(fdm_offset_vsc, device);
++      }
++   }
++
++   if (likely(set != NULL)) {
++      const unsigned victim = (set->lru ^ 1u) & 1u;
++      set->ways[victim].key = *key;
++      set->ways[victim].val.tile0 = tiling->tile0;
++      set->ways[victim].val.possible = tiling->possible;
++      set->ways[victim].val.vsc = tiling->vsc;
++      set->lru = static_cast<uint8_t>(victim);
++   }
++}
++
++static inline void
++tu_framebuffer_init_single_layout(struct tu_framebuffer *fb,
++                                  const struct tu_device *device,
++                                  const struct tu_render_pass *pass,
++                                  int gmem_layout)
++{
++   const bool cacheable =
++      !pass->has_fdm &&
++      fb->max_tile_w_constraint == ~0u &&
++      fb->max_tile_h_constraint == ~0u;
++
++   if (likely(cacheable)) {
++      const struct tu_tiling_cache_key key = {
++         .dev_gen_id = device->tiling_cache_gen_id,
++         .width = fb->width,
++         .height = fb->height,
++         .layers = MAX2(fb->layers, pass->num_views),
++         .tile_align_w = pass->tile_align_w,
++         .min_cpp = pass->min_cpp,
++         .gmem_pixels = pass->gmem_pixels[gmem_layout],
++      };
++
++      struct tu_tiling_cache_set *set = &tls_tiling_cache[tu_tiling_cache_hash(&key) & 7u];
++      struct tu_tiling_config *tiling = &fb->tiling[gmem_layout];
++      for (unsigned w = 0; w < 2; w++) {
++         if (tu_tiling_key_eq(&set->ways[w].key, &key)) {
++            tiling->tile0 = set->ways[w].val.tile0;
++            tiling->possible = set->ways[w].val.possible;
++            tiling->vsc = set->ways[w].val.vsc;
++            set->lru = static_cast<uint8_t>(w);
++            return;
++         }
++      }
++
++      tu_framebuffer_init_single_layout_miss(fb, device, pass, gmem_layout, set, &key);
++      return;
++   }
++
++   tu_framebuffer_init_single_layout_miss(fb, device, pass, gmem_layout, NULL, NULL);
+ }
+ 
+ const struct tu_tiling_config *
+@@ -556,10 +693,17 @@ tu_framebuffer_get_tiling_config(struct tu_framebuffer *fb,
+    assert(divisor == 1 || !pass->has_fdm); /* For FDM, it's expected that FDM alone will be sufficient to
+                                               appropriately size the tiles for the framebuffer.*/
+ 
++   if (!(fb->initd_layout_mask & (1u << gmem_layout))) {
++      tu_framebuffer_init_single_layout(fb, device, pass, gmem_layout);
++      fb->initd_layout_mask |= static_cast<uint8_t>(1u << gmem_layout);
++      if (fb->initd_divisor[gmem_layout] == 0)
++         fb->initd_divisor[gmem_layout] = 1;
++   }
++
+    /* Initialize every level between what's already been done and the requested divisor, in
+     * order, so a jump of more than one level never leaves an intermediate slot uninitialized.
+     */
+-   for (uint32_t d = fb->initd_divisor + 1; d <= divisor; d++) {
++   for (uint32_t d = fb->initd_divisor[gmem_layout] + 1; d <= divisor; d++) {
+       struct tu_tiling_config *tiling = &fb->tiling[(TU_GMEM_LAYOUT_COUNT * (d - 1)) + gmem_layout];
+       const struct tu_tiling_config *base_tiling = &fb->tiling[gmem_layout];
+       tu_tiling_config_divide_tile(device, pass, fb, base_tiling, tiling, d);
+@@ -583,7 +727,7 @@ tu_framebuffer_get_tiling_config(struct tu_framebuffer *fb,
+          *tiling = *prev_tiling;
+       }
+ 
+-      fb->initd_divisor = d;
++      fb->initd_divisor[gmem_layout] = static_cast<uint8_t>(d);
+    }
+ 
+    return &fb->tiling[(TU_GMEM_LAYOUT_COUNT * (divisor - 1)) + gmem_layout];

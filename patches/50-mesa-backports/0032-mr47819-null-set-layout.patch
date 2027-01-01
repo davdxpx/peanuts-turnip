@@ -1,0 +1,24 @@
+Subject: tu: skip null set layouts in tu_set_descriptor_buffer_offsets
+SPDX-License-Identifier: MIT
+
+Independent pipeline layouts can leave unused descriptor set slots NULL.
+Skip them instead of dereferencing NULL in tu_set_descriptor_buffer_offsets().
+
+Backport from Mesa (open merge request !47819, commit 102f3da1, via quickfid/Drivers).
+Author: Vamsi Chitta (Qualcomm)
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 7f3b2ec..1ee060e 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -5358,6 +5358,9 @@ tu_set_descriptor_buffer_offsets(
+       unsigned idx = i + info->firstSet;
+       struct tu_descriptor_set_layout *set_layout = layout->set[idx].layout;
+ 
++      if (!set_layout)
++         continue;
++
+       descriptors_state->set_iova[idx] =
+          (cmd->state.descriptor_buffer_iova[info->pBufferIndices[i]] +
+           info->pOffsets[i]) |

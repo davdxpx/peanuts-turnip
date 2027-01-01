@@ -132,7 +132,7 @@
       }
     },
     "a6xx-opt": {
-      "description": "Optimized Adreno 6xx build (ARMv8.2+fp16+dotprod, API 31+).",
+      "description": "Optimized Adreno 6xx build (ARMv8.2, API 31+).",
       "capabilities": {
         "kgslPowerConstraint": true,
         "contextOnlyPowerConstraint": true,
