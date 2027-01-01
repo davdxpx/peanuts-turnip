@@ -5,7 +5,7 @@ What `peanuts-turnip` changes on top of the pinned Mesa commit
 is the one in `patches/series/*.series`; `patches/registry.json` has the
 machine-readable list. Each patch file names its author and source.
 
-## Active in `pn12`
+## Active in `pn13`
 
 ### `00-android-kgsl/`
 
@@ -24,6 +24,7 @@ machine-readable list. Each patch file names its author and source.
 | `0011-64k-windows` | Starts every buffer at a 64 KiB window on 7xx and 8xx. Partly valid windows can read as zeros there |
 | `0012-big-gpu-pages` | Aligns big buffers so the GPU can use big pages |
 | `0013-ubwc-7` | Starts on kernels that report UBWC version 7 (Adreno 845 and 850 in Qualcomm's source) |
+| `0014-kgsl-submit-fastpath` | Skips `kgsl_syncobj_merge()` when `wait_count == 0` and omits kernel timestamp syncpoints already retired in cache |
 
 ### `10-chip-support/`
 
@@ -89,6 +90,11 @@ machine-readable list. Each patch file names its author and source.
 | `0035-dynamic-tiling-cache` | Initializes dynamic framebuffer tiling only for the active `gmem_layout` with a 5.1 KiB thread-local cache |
 | `0036-vs-params-pipeline-switch` | Skips redundant VFD-only `TU_DRAW_STATE_VS_PARAMS` emission across pipeline switches when offsets match |
 | `0037-cpu-hotpath-elision` | Elides unchanged vertex buffer binds, empty optional stage draw states, inactive `tu6_const_size()` stages, and OFF-to-OFF `fs_params` updates |
+| `0038-smart-ccu-flush-elision` | Tracks `ccu_sysmem_dirty` and skips defensive CCU cleans at `tu_EndCommandBuffer()` on primary CBs without dirty sysmem CCU writes |
+| `0039-autotune-fastpath-debounce` | Single `shared_lock` steady-state autotune fast-path, packed atomic CAS 2-vote debounce, 1-in-64 backoff, 1-in-1024 reap throttle, and inline batch reuse |
+| `0040-depth-only-varying-strip` | Emits empty FS VPC state when the FS never runs and links complete non-XFB depth-only pipelines against a temporary `noop_fs` |
+| `0041-early-z-without-lrz` | Allows `EARLY_Z_LATE_Z` without LRZ for depth-writing shaders with a safe declared depth direction |
+| `0042-mutable-swap-tiling` | Preserves `TILE6_3` tiling for mutable format lists sharing the base channel swap and single-plane 8/64/128-bit mutables without a format list |
 
 ### `40-ir3-compiler/`
 

@@ -34,10 +34,12 @@ in `NOTICE` and inside every packaged release archive (`MESA-LICENSE.txt`).
   lock-free KGSL retired timestamp caching, context-only
   `TU_A730_PWR_CONSTRAINT=2`, targeted 64 KiB command-stream sizing, and
   PGO flush CFG-preservation work, most ideas behind the CPU patches
-  `0016` to `0021`, and the `pn12` CPU encoder, command-stream, descriptor,
+  `0016` to `0021`, the `pn12` CPU encoder, command-stream, descriptor,
   tiling cache, structural NIR skip, UBO loop priority, and autotune guard
   improvements (also carrying `xlulx`'s serialized retained NIR design from
-  DD-Turnip).
+  DD-Turnip), and the `pn13` CCU flush elision, autotune fast-path/debounce,
+  KGSL zero-wait submit fast-path, depth-only varying strip, and mutable swap
+  tiling improvements.
 - **`MrPurple666/purple-turnip`** - Unified multi-generation A6xx/A7xx/A8xx
   AdrenoTools packaging and broad game compatibility tracking.
 - **`K11MCH1/AdrenoToolsDrivers`** - AdrenoTools release conventions, A710/A720

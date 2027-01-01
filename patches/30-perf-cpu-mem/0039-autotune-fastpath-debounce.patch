@@ -1,0 +1,393 @@
+Subject: tu/autotune: single shared_lock fast-path, packed CAS debounce, reap throttle, inline batch reuse
+SPDX-License-Identifier: GPL-3.0-only
+
+Adds a single shared_lock steady-state BANDWIDTH fast-path, packed atomic
+mode_state 2-vote debounce CAS, adaptive 1-in-64 backoff with sharp draw-count
+wake, magic-static steady_div, atomic 1-in-1024 reap throttle with dedicated
+cache-line cached_now_ns, and 16-slot inline RP tracking with unsubmitted
+batch reuse. Keeps replay cost (0013) and all four guards (0026) intact.
+
+From quickfid/Drivers (GPL-3.0-only).
+
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 6ddc722..de42b5e 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -819,14 +819,54 @@ tu_autotune::rp_batch_preempt_latency::get_gpu_data()
+ }
+ 
+ tu_autotune::rp_entry_batch::rp_entry_batch(struct tu_device *device, bool track_preempt_latency)
+-    : active(false), fence(0), entries(), preempt_latency(device, track_preempt_latency)
++    : active(false), submitted(false), fence(0), inline_rp_count(0), entries(),
++      preempt_latency(device, track_preempt_latency)
+ {
+ }
+ 
++uint32_t
++tu_autotune::rp_entry_batch::lookup_or_record_rp(uint64_t hash, bool record_instance)
++{
++   for (uint32_t i = 0; i < inline_rp_count; i++) {
++      if (inline_hashes[i] == hash) {
++         uint32_t count = inline_counts[i];
++         if (record_instance)
++            inline_counts[i] = count + 1;
++         return count;
++      }
++   }
++
++   if (likely(inline_rp_count < INLINE_RP_CAPACITY)) {
++      if (record_instance) {
++         inline_hashes[inline_rp_count] = hash;
++         inline_counts[inline_rp_count] = 1;
++         inline_rp_count++;
++      }
++      return 0;
++   }
++
++   if (overflow_rps) {
++      auto it = overflow_rps->find(hash);
++      if (it != overflow_rps->end()) {
++         uint32_t count = it->second;
++         if (record_instance)
++            it->second = count + 1;
++         return count;
++      }
++   }
++
++   if (record_instance) {
++      if (!overflow_rps)
++         overflow_rps = std::make_unique<std::unordered_map<uint64_t, uint32_t>>();
++      (*overflow_rps)[hash] = 1;
++   }
++   return 0;
++}
++
+ bool
+ tu_autotune::rp_entry_batch::requires_processing() const
+ {
+-   return !entries.empty() || (preempt_latency.allocated && !all_renderpasses.empty());
++   return !entries.empty() || (preempt_latency.allocated && has_renderpasses());
+ }
+ 
+ void
+@@ -835,6 +875,7 @@ tu_autotune::rp_entry_batch::assign_fence(uint32_t new_fence)
+    assert(!active); /* Cannot assign a fence to an active entry batch. */
+    fence = new_fence;
+    active = true;
++   submitted = true;
+ }
+ 
+ void
+@@ -1096,7 +1137,12 @@ struct tu_autotune::rp_history {
+       exponential_average<uint32_t> mean_samples_passed;
+       std::atomic<uint32_t> samples_seen = 0;
+       std::atomic<uint32_t> last_draws = 0;
+-      std::atomic<int8_t> last_sysmem = -1; /* -1: no choice yet */
++      /* Low byte: int8_t last_sysmem (-1 = none, 0 = GMEM, 1 = SYSMEM).
++       * High byte: uint8_t consecutive votes toward flipping last_sysmem.
++       */
++      std::atomic<uint16_t> mode_state { 0x00ffu };
++      std::atomic<uint32_t> sample_counter { 0u };
++      std::atomic<uint32_t> last_sampled_draws { 0u };
+ 
+     public:
+       void update(uint32_t samples)
+@@ -1110,6 +1156,39 @@ struct tu_autotune::rp_history {
+          return samples_seen.load(std::memory_order_relaxed) >= MIN_PROFILE_DURATION_COUNT;
+       }
+ 
++      bool should_sample(uint32_t draw_count, int steady_div)
++      {
++         if (steady_div <= 1) {
++            last_sampled_draws.store(draw_count, std::memory_order_relaxed);
++            return true;
++         }
++         const uint32_t div = static_cast<uint32_t>(steady_div);
++         const uint32_t c = sample_counter.fetch_add(1u, std::memory_order_relaxed);
++         if (unlikely(c < 8u)) {
++            last_sampled_draws.store(draw_count, std::memory_order_relaxed);
++            return true;
++         }
++         if (unlikely(c < 64u)) {
++            if ((c % div) == 0u) {
++               last_sampled_draws.store(draw_count, std::memory_order_relaxed);
++               return true;
++            }
++            return false;
++         }
++         /* Steady-state backoff widens sampling to at least 1-in-64 calls while
++          * waking immediately if draw count shifts sharply (> 2x + 8).
++          */
++         const uint32_t backoff = MAX2(div, 64u);
++         const uint64_t prev = last_sampled_draws.load(std::memory_order_relaxed);
++         const uint64_t cur = draw_count;
++         const bool shifted = (cur > prev * 2u + 8u) || (prev > cur * 2u + 8u);
++         if (unlikely((c % backoff) == 0u || shifted)) {
++            last_sampled_draws.store(draw_count, std::memory_order_relaxed);
++            return true;
++         }
++         return false;
++      }
++
+       render_mode get_optimal_mode(rp_history &history,
+                                    const struct tu_physical_device *pdev,
+                                    const struct tu_cmd_state *cmd_state,
+@@ -1167,18 +1246,59 @@ struct tu_autotune::rp_history {
+          /* Passes on the same attachments share a history. The last choice says
+           * nothing about one with a different number of draws.
+           */
+-         const int8_t prev = changed ? -1 : last_sysmem.load(std::memory_order_relaxed);
+-         bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
+-         if (prev == 0)
+-            select_sysmem = sysmem_bandwidth * 100 <= gmem_bandwidth * 85;
+-         else if (prev == 1)
+-            select_sysmem = gmem_bandwidth * 100 >= sysmem_bandwidth * 85;
+-         last_sysmem.store(select_sysmem, std::memory_order_relaxed);
++         bool select_sysmem = false;
++         uint16_t cur = mode_state.load(std::memory_order_relaxed);
++         for (;;) {
++            const int8_t prev = changed ? -1 : static_cast<int8_t>(cur & 0xffu);
++            const uint8_t votes = static_cast<uint8_t>(cur >> 8);
++            uint16_t next = cur;
++
++            if (prev == 0) {
++               const bool want_sysmem = (sysmem_bandwidth * 100) <= (gmem_bandwidth * 85);
++               if (want_sysmem) {
++                  if (votes + 1u >= 2u) {
++                     select_sysmem = true;
++                     next = 1u;
++                  } else {
++                     select_sysmem = false;
++                     next = static_cast<uint16_t>((static_cast<uint16_t>(votes + 1u) << 8) | 0u);
++                  }
++               } else {
++                  select_sysmem = false;
++                  next = 0u;
++               }
++            } else if (prev == 1) {
++               const bool stay_sysmem = (gmem_bandwidth * 100) >= (sysmem_bandwidth * 85);
++               if (!stay_sysmem) {
++                  if (votes + 1u >= 2u) {
++                     select_sysmem = false;
++                     next = 0u;
++                  } else {
++                     select_sysmem = true;
++                     next = static_cast<uint16_t>((static_cast<uint16_t>(votes + 1u) << 8) | 1u);
++                  }
++               } else {
++                  select_sysmem = true;
++                  next = 1u;
++               }
++            } else {
++               select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
++               next = select_sysmem ? 1u : 0u;
++            }
++
++            if (next == cur ||
++                mode_state.compare_exchange_weak(cur, next,
++                                                 std::memory_order_relaxed,
++                                                 std::memory_order_relaxed)) {
++               break;
++            }
++         }
+ 
+          /* A pass that changed by more than a quarter is measured each time again. */
+          if (changed) {
+             last_draws.store(draws, std::memory_order_relaxed);
+             samples_seen.store(0, std::memory_order_relaxed);
++            sample_counter.store(0u, std::memory_order_relaxed);
+          }
+ 
+          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+@@ -1562,8 +1682,12 @@ tu_autotune::find_or_create_rp_history(const rp_key &key)
+ void
+ tu_autotune::reap_old_rp_histories()
+ {
++   if (likely((reap_check_counter.fetch_add(1u, std::memory_order_relaxed) & 1023u) != 0u))
++      return;
++
+    constexpr uint64_t REAP_INTERVAL_NS = 10'000'000'000; /* 10s */
+    uint64_t now = os_time_get_nano();
++   cached_now_ns.store(now, std::memory_order_relaxed);
+    if (last_reap_ts + REAP_INTERVAL_NS > now)
+       return;
+    last_reap_ts = now;
+@@ -1828,6 +1952,7 @@ tu_autotune::tu_autotune(struct tu_device *device, VkResult &result)
+     : device(device), supported_mod_flags(get_supported_mod_flags(device)), active_config(get_env_config()),
+       rp_histories(std::make_unique<rp_histories_t>())
+ {
++   cached_now_ns.store(os_time_get_nano(), std::memory_order_relaxed);
+    tu_bo_suballocator_init(&suballoc, device, 128 * 1024, TU_BO_ALLOC_INTERNAL_RESOURCE, "autotune_suballoc");
+ 
+    if (supports_preempt_latency_tracking()) {
+@@ -1909,6 +2034,12 @@ tu_autotune::cmd_buf_ctx::snapshot_preempt_data(struct tu_cs *cs)
+ void
+ tu_autotune::cmd_buf_ctx::reset(struct tu_autotune &autotune)
+ {
++   if (likely(batch && !batch->submitted) &&
++       batch->preempt_latency.allocated == autotune.active_config.load().test(mod_flag::PREEMPT_OPTIMIZE)) {
++      batch->entries.clear();
++      batch->clear_renderpasses();
++      return;
++   }
+    batch = autotune.create_batch();
+ }
+ 
+@@ -1934,15 +2065,9 @@ tu_autotune::cmd_buf_ctx::generate_rp_key(const struct tu_render_pass *pass,
+     * unique hash for each instance to distinguish them. While this approach doesn't address identical renderpasses
+     * across different command buffers, it is good enough in most cases.
+     */
+-   auto it = this->batch->all_renderpasses.find(key.hash);
+-   if (it != this->batch->all_renderpasses.end()) {
+-      key = rp_key(key, it->second);
+-      if (record_instance)
+-         it->second++;
+-   } else {
+-      if (record_instance)
+-         this->batch->all_renderpasses[key.hash] = 1;
+-   }
++   uint32_t duplicates = this->batch->lookup_or_record_rp(key.hash, record_instance);
++   if (unlikely(duplicates > 0))
++      key = rp_key(key, duplicates);
+ 
+    return key;
+ }
+@@ -2056,23 +2181,53 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+       return forced(early_return_reason, *early_return_mode);
+    }
+ 
++   static const int steady_div = []() {
++      int64_t val = debug_get_num_option("TU_AUTOTUNE_STEADY_DIV", 8);
++      return val > 1 ? static_cast<int>(val) : 1;
++   }();
++
+    rp_key key(0);
+    if (key_opt)
+       key = *key_opt;
+    else
+       key = cb_ctx.generate_rp_key(pass, framebuffer, cmd_buffer);
+ 
++   if (config.is_enabled(algorithm::BANDWIDTH) &&
++       !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
++       !early_return_mode) {
++      rp_history_handle sample_handle(nullptr);
++      {
++         std::shared_lock lock(rp_mutex);
++         auto it = rp_histories->find(key);
++         if (it != rp_histories->end()) {
++            const uint64_t now = cached_now_ns.load(std::memory_order_relaxed);
++            if (unlikely(now != it->second.last_use_ts.load(std::memory_order_relaxed)))
++               it->second.last_use_ts.store(now, std::memory_order_relaxed);
++
++            if (likely(!it->second.bandwidth.should_sample(rp_state->drawcall_count, steady_div))) {
++               return it->second.bandwidth.get_optimal_mode(
++                  it->second, device->physical_device, cmd_state, pass, framebuffer, rp_state);
++            }
++            sample_handle = rp_history_handle(it->second);
++         }
++      }
++      if (sample_handle) {
++         rp_history &h = *sample_handle;
++         *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(sample_handle), config, rp_state->drawcall_count);
++         return h.bandwidth.get_optimal_mode(
++            h, device->physical_device, cmd_state, pass, framebuffer, rp_state);
++      }
++   }
++
+    rp_history_handle history_handle = find_or_create_rp_history(key);
+    rp_history &history = *history_handle;
+    if (config.test(mod_flag::PREEMPT_OPTIMIZE)) {
+       if (!latency_info && !key_opt)
+          latency_info = get_rp_latency_info(key.hash, true);
+       assert(latency_info); /* Should always have it at this point. */
+-
+       if (!latency_info->seen_latency_spike) {
+-         /* If the RP isn't latency sensitive according to the latency tracking, disable the preemption optimization
+-          * to avoid unnecessary performance hit from the predictive latency sensitive heuristics for RPs that
+-          * haven't seen any real latency spikes.
++         /* If there are no preemption spikes seen for this RP, then we can disable preemption optimization and
++          * avoid collecting preemption metrics for this RP.
+           */
+          at_log_base_h("no latency spike seen for RP, disabling preempt optimization", key.hash);
+          config.disable(mod_flag::PREEMPT_OPTIMIZE);
+@@ -2083,11 +2238,6 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+          history.preempt_optimize.mark_as_latency_sensitive();
+       }
+    }
+-   static int steady_div = -1;
+-   if (steady_div < 0) {
+-      int64_t val = debug_get_num_option("TU_AUTOTUNE_STEADY_DIV", 8);
+-      steady_div = val > 1 ? static_cast<int>(val) : 1;
+-   }
+ 
+    bool should_sample = true;
+    if (!config.test(mod_flag::PREEMPT_OPTIMIZE) && !early_return_mode) {
+@@ -2099,10 +2249,7 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+             should_sample = (seq % static_cast<uint32_t>(steady_div)) == 0;
+          }
+       } else if (config.is_enabled(algorithm::BANDWIDTH)) {
+-         if (steady_div > 1 && history.bandwidth.is_settled()) {
+-            uint32_t seq = history.sample_seq.fetch_add(1, std::memory_order_relaxed);
+-            should_sample = (seq % static_cast<uint32_t>(steady_div)) == 0;
+-         }
++         should_sample = history.bandwidth.should_sample(rp_state->drawcall_count, steady_div);
+       }
+    }
+ 
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index acc4371..b562d76 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -123,12 +123,18 @@ struct tu_autotune {
+ 
+    /* A wrapper over all entries associated with a single command buffer. */
+    struct rp_entry_batch {
++      static constexpr uint32_t INLINE_RP_CAPACITY = 16;
++
+       bool active;    /* If the entry is ready to be processed, i.e. the entry is submitted to the GPU queue and has a
+                          valid fence. */
++      bool submitted; /* True once assigned a fence / pushed to active_batches. */
+       uint32_t fence; /* The fence value which is used to signal the completion of the CB submission. This is used to
+                          determine when the entries can be processed. */
++      uint32_t inline_rp_count;
++      uint64_t inline_hashes[INLINE_RP_CAPACITY];
++      uint32_t inline_counts[INLINE_RP_CAPACITY];
++      std::unique_ptr<std::unordered_map<uint64_t, uint32_t>> overflow_rps;
+       std::vector<std::unique_ptr<rp_entry>> entries;
+-      std::unordered_map<uint64_t, uint32_t> all_renderpasses;
+ 
+       rp_batch_preempt_latency preempt_latency;
+ 
+@@ -140,6 +146,20 @@ struct tu_autotune {
+       rp_entry_batch(rp_entry_batch &&) = delete;
+       rp_entry_batch &operator=(rp_entry_batch &&) = delete;
+ 
++      bool has_renderpasses() const
++      {
++         return inline_rp_count != 0;
++      }
++
++      void clear_renderpasses()
++      {
++         inline_rp_count = 0;
++         if (unlikely(overflow_rps != nullptr))
++            overflow_rps->clear();
++      }
++
++      uint32_t lookup_or_record_rp(uint64_t hash, bool record_instance);
++
+       bool requires_processing() const;
+ 
+       void assign_fence(uint32_t new_fence);
+@@ -221,6 +241,10 @@ struct tu_autotune {
+    std::unique_ptr<rp_histories_t> rp_histories;
+    std::shared_mutex rp_mutex;
+    uint64_t last_reap_ts = 0;
++   std::atomic<uint32_t> reap_check_counter { 0u };
++
++   /* Refreshed once per 1024 submits on its own cache line away from rp_mutex. */
++   alignas(64) std::atomic<uint64_t> cached_now_ns { 0 };
+ 
+    /* Note: These will internally lock rp_mutex internally, no need to lock it. */
+    rp_history_handle find_rp_history(const rp_key &key);

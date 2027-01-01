@@ -30,7 +30,7 @@ AUDIT_SCRIPT = REPO_ROOT / "verify" / "elf_audit.py"
 CHIP_SCRIPT = REPO_ROOT / "verify" / "chip_check.py"
 
 FORBIDDEN_FLAGS = ("-ffast-math", "-msve", "-msve2", "+sve", "+sve2")
-DEFAULT_DRIVER_VERSION = "27.0.0-pn12"
+DEFAULT_DRIVER_VERSION = "27.0.0-pn13"
 DEFAULT_LLVM_PROFILE_FILE = "/sdcard/Android/data/dev.peanuts.android.test/files/pgo/turnip-%p.profraw"
 
 TARGET_ALIASES = {
@@ -241,9 +241,15 @@ def render_cross_file(
                 "-Wno-profile-instr-out-of-date",
                 "-Wno-profile-instr-unprofiled",
                 "-Wno-backend-plugin",
+                "-fsplit-machine-functions",
             ]
         )
-        extra_link.append(f"-fprofile-use={prof}")
+        extra_link.extend(
+            [
+                f"-fprofile-use={prof}",
+                "-Wl,-mllvm,-split-machine-functions",
+            ]
+        )
 
     validate_flags(cpu_flags + extra_c, f"render(minApi={min_api})")
 

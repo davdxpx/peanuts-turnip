@@ -1,0 +1,98 @@
+Subject: tu/image: preserve TILE6_3 tiling for swap-compatible mutable images
+SPDX-License-Identifier: GPL-3.0-only
+
+Replaces tu6_format_list_has_swaps() with swap-compatibility checks that
+keep TILE6_3 for format lists sharing the base channel swap and single-plane
+8/64/128-bit mutables without a format list. Keeps linear fallback for
+A1R5G5B5/A1B5G5R5, 16/24/32-bit no-list mutables, and mismatched swaps.
+
+From quickfid/Drivers (GPL-3.0-only).
+
+---
+diff --git a/src/freedreno/vulkan/tu_formats.cc b/src/freedreno/vulkan/tu_formats.cc
+index c4c826a..9589502 100644
+--- a/src/freedreno/vulkan/tu_formats.cc
++++ b/src/freedreno/vulkan/tu_formats.cc
+@@ -112,19 +112,40 @@ tu_is_r8g8_compatible(enum pipe_format format)
+ }
+ 
+ bool
+-tu6_format_list_has_swaps(const VkImageFormatListCreateInfo *fmt_list)
++tu6_format_list_has_incompatible_swaps(VkFormat image_format,
++                                       const VkImageFormatListCreateInfo *fmt_list)
+ {
+-   /* If there's no format list, then the app may reinterpret to any compatible
+-    * format, and presumably one would have the swap set.
++   /* If there's no format list, the app may reinterpret to any format in the
++    * same Vulkan compatibility class. In fd6_format_table.c, non-WZYX swaps
++    * only exist for 16-, 24-, and 32-bit formats; single-plane 8-, 64-, and
++    * 128-bit classes have no swapped formats and can safely remain TILE6_3.
+     */
+-   if (!fmt_list || !fmt_list->viewFormatCount)
++   if (!fmt_list || !fmt_list->viewFormatCount) {
++      if (vk_format_get_plane_count(image_format) == 1) {
++         unsigned bpp = vk_format_get_blocksizebits(image_format);
++         if (bpp == 8 || bpp == 64 || bpp == 128)
++            return false;
++      }
+       return true;
++   }
++
++   enum pipe_format base_pfmt = vk_format_to_pipe_format(image_format);
++   if (base_pfmt == PIPE_FORMAT_A1R5G5B5_UNORM ||
++       base_pfmt == PIPE_FORMAT_A1B5G5R5_UNORM)
++      return true;
++
++   enum a3xx_color_swap base_swap =
++      tu6_format_texture(base_pfmt, TILE6_LINEAR, false).swap;
+ 
+    for (uint32_t i = 0; i < fmt_list->viewFormatCount; i++) {
+       enum pipe_format format =
+          vk_format_to_pipe_format(fmt_list->pViewFormats[i]);
+ 
+-      if (tu6_format_texture(format, TILE6_LINEAR, false).swap)
++      if (format == PIPE_FORMAT_A1R5G5B5_UNORM ||
++          format == PIPE_FORMAT_A1B5G5R5_UNORM)
++         return true;
++
++      if (tu6_format_texture(format, TILE6_LINEAR, false).swap != base_swap)
+          return true;
+    }
+    return false;
+@@ -190,7 +211,7 @@ tu6_mutable_format_list_forces_linear(const struct fd_dev_info *info,
+ 
+    return tu6_format_list_reinterprets_r8g8_r16(
+              vk_format_to_pipe_format(format), fmt_list) ||
+-          tu6_format_list_has_swaps(fmt_list);
++          tu6_format_list_has_incompatible_swaps(format, fmt_list);
+ }
+ 
+ bool
+diff --git a/src/freedreno/vulkan/tu_formats.h b/src/freedreno/vulkan/tu_formats.h
+index 69a4284..45baa98 100644
+--- a/src/freedreno/vulkan/tu_formats.h
++++ b/src/freedreno/vulkan/tu_formats.h
+@@ -32,7 +32,8 @@ struct tu_native_format tu6_format_texture(enum pipe_format format, enum a6xx_ti
+ bool tu6_mutable_format_list_ubwc_compatible(const struct fd_dev_info *info,
+                                              const VkImageFormatListCreateInfo *fmt_list);
+ 
+-bool tu6_format_list_has_swaps(const VkImageFormatListCreateInfo *fmt_list);
++bool tu6_format_list_has_incompatible_swaps(VkFormat image_format,
++                                            const VkImageFormatListCreateInfo *fmt_list);
+ 
+ bool tu6_format_list_reinterprets_r8g8_r16(
+    enum pipe_format format, const VkImageFormatListCreateInfo *fmt_list);
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index 9b5d91b..af592a5 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -784,7 +784,8 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+             }
+ 
+             bool r8g8_r16 = tu6_format_list_reinterprets_r8g8_r16(vk_format_to_pipe_format(image->vk.format), fmt_list);
+-            bool fmt_list_has_swaps = tu6_format_list_has_swaps(fmt_list);
++            bool fmt_list_has_swaps =
++               tu6_format_list_has_incompatible_swaps(image->vk.format, fmt_list);
+ 
+             if (r8g8_r16 || fmt_list_has_swaps) {
+                ubwc_enabled = false;

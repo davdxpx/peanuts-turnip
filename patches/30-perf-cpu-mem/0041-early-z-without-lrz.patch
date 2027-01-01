@@ -1,0 +1,102 @@
+Subject: tu: test depth early for depth-writing shaders with a safe direction without LRZ
+SPDX-License-Identifier: MIT
+
+Decides force_late_z from depth_layout and compare_op before the !lrz.valid
+early return (keeping TU_LRZ_FORCE_DISABLE_LRZ scoped to writes_pos without
+early_fragment_tests) and allows EARLY_Z_LATE_Z without LRZ. Preserves
+0022-equal-no-depth-write and 0008-a8xx-late-z ordering.
+
+Backport from Mesa (ARMSX2 Turnip (bmdhacks/armsx2-turnip, MIT), via quickfid/Drivers).
+Author: Brian Degenhardt <bmd@bmdhacks.com>
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 7719c60..44368a7 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9059,8 +9059,8 @@ tu6_build_depth_plane_z_mode(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    /* If there is explicit depth direction in FS writing gl_FragDepth
+     * may be compatible with LRZ test.
+     */
+-   if (cmd->state.lrz.enabled && fs->variant->writes_pos &&
+-       zmode == A6XX_EARLY_Z) {
++   if (fs->variant->writes_pos && zmode == A6XX_EARLY_Z &&
++       (cmd->state.lrz.enabled || !cmd->state.lrz.force_late_z)) {
+       zmode = A6XX_EARLY_Z_LATE_Z;
+    }
+ 
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index d02765d..5ad70d6 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -1357,6 +1357,27 @@ tu_lrz_track_stencil_tag_state(struct tu_cmd_buffer *cmd, uint32_t a)
+       tu_lrz_disable_write_for_rp(cmd, "stencil write based on depth test");
+ }
+ 
++static bool
++tu_fs_depth_direction_allows_early_z(const struct tu_cmd_buffer *cmd,
++                                     const struct tu_shader *fs,
++                                     VkCompareOp op)
++{
++   if (cmd->device->instance->drirc.misc.ignore_frag_depth_direction)
++      return false;
++
++   switch (fs->variant->fs.depth_layout) {
++   case FRAG_DEPTH_LAYOUT_UNCHANGED:
++      return true;
++   case FRAG_DEPTH_LAYOUT_GREATER:
++      return op == VK_COMPARE_OP_LESS || op == VK_COMPARE_OP_LESS_OR_EQUAL;
++   case FRAG_DEPTH_LAYOUT_LESS:
++      return op == VK_COMPARE_OP_GREATER ||
++             op == VK_COMPARE_OP_GREATER_OR_EQUAL;
++   default:
++      return false;
++   }
++}
++
+ template <chip CHIP>
+ static struct __GRAS_LRZ_CNTL
+ tu6_calculate_lrz_state(struct tu_cmd_buffer *cmd,
+@@ -1377,7 +1398,9 @@ tu6_calculate_lrz_state(struct tu_cmd_buffer *cmd,
+    struct __GRAS_LRZ_CNTL gras_lrz_cntl = { 0 };
+ 
+    cmd->state.lrz.force_late_z =
+-      fs->variant->writes_pos && !fs->variant->fs.early_fragment_tests;
++      fs->variant->writes_pos && !fs->variant->fs.early_fragment_tests &&
++      ((fs->fs.lrz.status & TU_LRZ_FORCE_DISABLE_LRZ) ||
++       !tu_fs_depth_direction_allows_early_z(cmd, fs, depth_compare_op));
+ 
+    if (!cmd->state.lrz.valid) {
+       return gras_lrz_cntl;
+@@ -1434,29 +1457,10 @@ tu6_calculate_lrz_state(struct tu_cmd_buffer *cmd,
+     * make fragment to NOT pass with GREATER depth test. We just have to
+     * enable late Z test.
+     */
+-   if (!disable_lrz_due_to_fs && fs->variant->writes_pos &&
+-       !fs->variant->fs.early_fragment_tests &&
+-       !cmd->device->instance->drirc.misc.ignore_frag_depth_direction) {
+-      if (fs->variant->fs.depth_layout == FRAG_DEPTH_LAYOUT_NONE ||
+-          fs->variant->fs.depth_layout == FRAG_DEPTH_LAYOUT_ANY) {
++   if (fs->variant->writes_pos && !fs->variant->fs.early_fragment_tests) {
++      if (!tu_fs_depth_direction_allows_early_z(cmd, fs, depth_compare_op))
+          disable_lrz_due_to_fs = true;
+-      } else {
+-         if (fs->variant->fs.depth_layout == FRAG_DEPTH_LAYOUT_GREATER) {
+-            disable_lrz_due_to_fs =
+-               depth_compare_op != VK_COMPARE_OP_LESS &&
+-               depth_compare_op != VK_COMPARE_OP_LESS_OR_EQUAL;
+-         } else if (fs->variant->fs.depth_layout == FRAG_DEPTH_LAYOUT_LESS) {
+-            disable_lrz_due_to_fs =
+-               depth_compare_op != VK_COMPARE_OP_GREATER &&
+-               depth_compare_op != VK_COMPARE_OP_GREATER_OR_EQUAL;
+-         }
+-         /* FRAG_DEPTH_LAYOUT_UNCHANGED is always OK.*/
+-      }
+-
+       cmd->state.lrz.force_late_z = disable_lrz_due_to_fs;
+-   } else if (fs->variant->writes_pos && !fs->variant->fs.early_fragment_tests) {
+-      disable_lrz_due_to_fs = true;
+-      cmd->state.lrz.force_late_z = true;
+    } else {
+       cmd->state.lrz.force_late_z = false;
+    }

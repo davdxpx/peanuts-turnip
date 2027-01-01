@@ -102,3 +102,9 @@
 30-perf-cpu-mem/0036-vs-params-pipeline-switch.patch
 30-perf-cpu-mem/0037-cpu-hotpath-elision.patch
 40-ir3-compiler/0006-ubo-loop-priority.patch
+30-perf-cpu-mem/0038-smart-ccu-flush-elision.patch
+30-perf-cpu-mem/0039-autotune-fastpath-debounce.patch
+00-android-kgsl/0014-kgsl-submit-fastpath.patch
+30-perf-cpu-mem/0040-depth-only-varying-strip.patch
+30-perf-cpu-mem/0041-early-z-without-lrz.patch
+30-perf-cpu-mem/0042-mutable-swap-tiling.patch

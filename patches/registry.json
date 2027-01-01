@@ -1769,6 +1769,108 @@
       "summary": "Prioritizes global-const and UBO constfile promotion by loop and branch nesting tier."
     },
     {
+      "id": "tu-smart-ccu-flush-elision",
+      "path": "patches/30-perf-cpu-mem/0038-smart-ccu-flush-elision.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers 0055",
+      "risk": "low",
+      "summary": "Tracks ccu_sysmem_dirty and skips defensive CCU color/depth cleans at tu_EndCommandBuffer() on primary CBs without dirty sysmem CCU writes."
+    },
+    {
+      "id": "tu-autotune-fastpath-debounce",
+      "path": "patches/30-perf-cpu-mem/0039-autotune-fastpath-debounce.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": "TU_AUTOTUNE_STEADY_DIV",
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers 0058 + 0065",
+      "risk": "low",
+      "summary": "Adds a single shared_lock BANDWIDTH fast-path, packed atomic CAS 2-vote debounce, 1-in-64 backoff, 1-in-1024 reap throttle, and inline batch reuse while keeping replay cost and guards intact."
+    },
+    {
+      "id": "kgsl-submit-fastpath",
+      "path": "patches/00-android-kgsl/0014-kgsl-submit-fastpath.patch",
+      "category": "00-android-kgsl",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers kgsl_a730_tuning",
+      "risk": "low",
+      "summary": "Skips wait semaphore VLA and kgsl_syncobj_merge() when wait_count == 0 and elides kernel timestamp syncpoints already retired in cache."
+    },
+    {
+      "id": "tu-depth-only-varying-strip",
+      "path": "patches/30-perf-cpu-mem/0040-depth-only-varying-strip.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers 0063 + ee7a91ab92c",
+      "risk": "low",
+      "summary": "Emits empty FS VPC state when the FS never runs and links complete non-XFB depth-only pipelines against a temporary noop_fs to strip dead varyings and vertex math."
+    },
+    {
+      "id": "tu-early-z-without-lrz",
+      "path": "patches/30-perf-cpu-mem/0041-early-z-without-lrz.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "ARMSX2 Turnip tu/0010",
+      "risk": "low",
+      "summary": "Allows EARLY_Z_LATE_Z without LRZ for depth-writing fragment shaders with a safe declared depth direction while preserving 0022 and a8xx late-Z ordering."
+    },
+    {
+      "id": "tu-mutable-swap-tiling",
+      "path": "patches/30-perf-cpu-mem/0042-mutable-swap-tiling.patch",
+      "category": "30-perf-cpu-mem",
+      "status": "active",
+      "targets": [
+        "universal",
+        "a6xx-a7xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "envToggle": null,
+      "affectsCacheUuid": false,
+      "upstreamRef": "quickfid/Drivers 0064",
+      "risk": "low",
+      "summary": "Preserves TILE6_3 tiling for mutable format lists sharing the base channel swap and single-plane 8/64/128-bit mutables without a format list."
+    },
+    {
       "id": "mesa-mr-43714-sysmem-resolve-skip",
       "path": null,
       "category": "30-perf-cpu-mem",
