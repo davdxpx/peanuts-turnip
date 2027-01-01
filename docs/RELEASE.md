@@ -5,19 +5,20 @@ This checklist covers building, auditing, validating, and releasing a new
 
 ## Versioning Convention
 
+Public releases use short `T<N>` tags (for example `T13`; hotfixes `T13.1` or
+`T13v2`) with release title `Peanuts Turnip T<N>`. HUD `meta.json` names follow
+`Peanuts-T<N>-{univ,a6xx,a7xx,7pgo,a8xx}` (16 characters or fewer so they fit
+Peanuts Native's 18-character overlay without truncation). The upstream Mesa
+version (for example `Mesa 27.0.0-devel` and its pinned commit) goes into
+release notes and technical metadata rather than the tag or title.
+
 Release artifacts follow:
 
-```text
-<artifactStem>[-novs][-pgo-<mode>]-<mesaVersion>-<tuBuildId8>.zip
-```
-
-For example:
-
-- `peanuts-turnip-universal-27.0.0-devel-<id>.zip`
-- `peanuts-turnip-a6xx-opt-27.0.0-devel-<id>.zip`
-- `peanuts-turnip-a7xx-opt-27.0.0-devel-<id>.zip`
-- `peanuts-turnip-a7xx-pgo-27.0.0-devel-<id>.zip`
-- `peanuts-turnip-a8xx-gen8-27.0.0-devel-<id>.zip`
+- `Peanuts-T<N>-universal.zip`
+- `Peanuts-T<N>-a6xx.zip`
+- `Peanuts-T<N>-a7xx.zip`
+- `Peanuts-T<N>-a7xx-pgo.zip`
+- `Peanuts-T<N>-a8xx.zip`
 
 All 5 targets are tracked in `dist/manifest.json` alongside SHA-256 hashes,
 byte sizes, chip lists, capability flags, and recommended runtime profiles.
@@ -51,7 +52,7 @@ byte sizes, chip lists, capability flags, and recommended runtime profiles.
      `--allow-pgo-gen`).
 5. **Real-device smoke test (`verify/device_smoke.sh`):**
    - Tested only on the Peanuts Native test app
-     (`dev.nxnative.android.test.peanuts`).
+     (`dev.peanuts.android.test`).
    - Confirms driver install/selection and `timestampPeriod` within
      `52.08 +/- 0.10 ns` (19.2 MHz).
    - Compare before/after frame times, GPU busy, power, and memory in real

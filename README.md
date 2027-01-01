@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-27.0.0--pn13-1E5B3A">
+  <img alt="version" src="https://img.shields.io/badge/version-T13-1E5B3A">
   <img alt="patches" src="https://img.shields.io/badge/patches-110-F2B705">
   <img alt="GPUs" src="https://img.shields.io/badge/GPUs-Adreno%206xx%20%7C%207xx%20%7C%208xx-1E5B3A">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--only-blue">
@@ -20,7 +20,7 @@
 </div>
 
 > [!NOTE]
-> Current build is `27.0.0-pn13` on pinned Mesa `37685b9c3e`, verified on an AYN Thor (Adreno 740, V@0676). No tagged GitHub release has been published yet. Adreno 6xx and 8xx packages are compile- and ELF-audited and need real-device testers.
+> Current release line is Peanuts Turnip T13 (built on pinned Mesa 27.0.0-devel, commit `37685b9c3e`), verified on an AYN Thor (Adreno 740, V@0676). Releases are published on the [releases page](https://github.com/davdxpx/peanuts-turnip/releases). Adreno 6xx and 8xx packages are compile- and ELF-audited and need real-device testers.
 
 ## Contents
 
