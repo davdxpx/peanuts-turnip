@@ -20,7 +20,7 @@
 </div>
 
 > [!NOTE]
-> Current release line is **Peanuts Turnip T14** (built on pinned Mesa 27.0.0-devel, commit `37685b9c3e`), verified on an AYN Thor (Adreno 740, V@0676). Releases follow clean `Peanuts-T14-{universal,a6xx,a7xx,a7xx-pgo,a8xx}.zip` naming on the [releases page](https://github.com/davdxpx/peanuts-turnip/releases). Adreno 6xx and 8xx packages are compile- and ELF-audited and need real-device testers.
+> Current release line is **Peanuts Turnip T14** (built on pinned Mesa 27.0.0-devel, commit `37685b9c3e`), verified on an AYN Thor (Adreno 740, V@0676) and on a Xiaomi `2609BPN61G` (Adreno 845, Android 17). Releases follow clean `Peanuts-T14-{universal,a6xx,a7xx,a7xx-pgo,a8xx}.zip` naming on the [releases page](https://github.com/davdxpx/peanuts-turnip/releases). Adreno 6xx and other 8xx packages are compile- and ELF-audited and need real-device testers.
 
 ## Contents
 
@@ -153,7 +153,8 @@ Every archive also includes optional companion `libturnip_zsr.so` (698,624 B, in
 ## Hardware status
 
 - **Adreno 740 (AYN Thor, V@0676):** fully validated on `a7xx-pgo` (`groups_check` 7/7, `ubwc_probe` 257/0, `lod_probe`, `zsr_probe`, `context_recovery_test`, Ocarina of Time cold/warm with 4/4 clean screenshots, MK8D, SMO, Legends Z-A, Conformance 18/18, and all 4 Khronos CTS suites totaling 27,711 Pass).
-- **Adreno 840 / 845:** in real-world Xenoblade Chronicles: DE tester logs on Xiaomi 17 Ultra (Adreno 840), `pn10` lowered power draw (`5.46 -> 4.47 W`, -18.1%) and GPU busy time (`11.50/12.60 -> 9.40/10.30 ms`, -18.3%) vs `pn7` and lifted 1% lows (`22.73 -> 26.14 fps`, +15.0%), though a 300++ ms spike was traced to app-side `vk-enc`/`vk-replay` contention rather than Turnip. `T14` should improve CPU headroom on A840 further and needs a fresh tester run.
+- **Adreno 845 (Xiaomi `2609BPN61G`, Android 17):** `Peanuts-T14-a8xx` verified in Breath of the Wild 1.9.0 with a 60 fps cap (6,519 frames, ~3,852 median draws: **46.2-52.0 fps** unthrottled, **9.1-10.3 ms** GPU busy, **~0.70 us/draw** Turnip encoder cost, **0** faults/crashes/device losses, **0.16 s** warm prewarm of 807 pipelines; see [docs/validation/pn14.md](docs/validation/pn14.md)).
+- **Adreno 840:** in earlier `pn10` Xenoblade Chronicles: DE tester logs on Xiaomi 17 Ultra, power draw dropped (`5.46 -> 4.47 W`, -18.1%), GPU busy time dropped (`11.50/12.60 -> 9.40/10.30 ms`, -18.3%), and 1% lows improved (`22.73 -> 26.14 fps`, +15.0%), with one 300++ ms spike traced to app-side `vk-enc`/`vk-replay` contention rather than Turnip. `T14` should improve CPU headroom on A840 further and needs a fresh tester run.
 - **Adreno 830:** `verify/host_ptr_test.c` only, no game test yet.
 - **Adreno 6xx and other 8xx:** compile-, ELF-, and host-verified only. If you have one of these devices, testers are welcome.
 
